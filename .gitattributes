@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.webp binary
+*.webm binary
+*.png binary
+*.jpg binary
+vendor/** -text
+scripts/configure-feedback-mail.py -text

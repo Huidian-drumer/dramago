@@ -22,16 +22,26 @@
     "docs:validate": "node scripts/validate-docs.mjs",
     "claims:validate": "node scripts/validate-public-claims.mjs",
     "links:validate": "node scripts/validate-repository-links.mjs",
+    "browser:build": "node scripts/build-browser-local.mjs",
+    "tencent:cloudbase:package": "node experiments/tencent-gate-d-preview/scripts/package-cloudbase-function.mjs",
+    "tencent:check": "node scripts/check-tencent-launch.mjs",
+    "tencent:check:browser": "node scripts/check-tencent-launch.mjs --browser",
+    "tencent:web:package": "node scripts/package-tencent-web-function.mjs",
+    "tencent:web:qa:long": "node scripts/qa-tencent-web-long.mjs",
+    "browser:edge:db:local": "wrangler d1 migrations apply dramago-edge-local --local --config browser-local/wrangler.jsonc",
+    "browser:dev": "node scripts/build-browser-local.mjs && pnpm browser:edge:db:local && wrangler dev --config browser-local/wrangler.jsonc --local",
     "db:generate": "drizzle-kit generate"
   },
   "dependencies": {
-    "drizzle-orm": "0.45.2"
+    "drizzle-orm": "0.45.2",
+    "jose": "6.2.12"
   },
   "devDependencies": {
     "@electron/fuses": "2.1.3",
     "@electron/packager": "20.3.0",
     "drizzle-kit": "0.31.10",
     "electron": "44.7.0",
-    "playwright-core": "^1.64.0"
+    "playwright-core": "^1.64.0",
+    "wrangler": "4.151.1"
   }
 }

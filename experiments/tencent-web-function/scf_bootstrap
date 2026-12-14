@@ -1,0 +1,6 @@
+#!/bin/bash
+set -e
+cd /var/user
+export DRAMAGO_BIND_HOST=0.0.0.0
+export PORT=9000
+exec node server.mjs

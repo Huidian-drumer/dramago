@@ -1,10 +1,37 @@
-# 开戏 DramaGo · Windows Text Studio V1.4
+# 开戏 DramaGo · 短剧制作台
 
-**V1.4 Public Preview — Windows 文本创作工作台源码预览；不是生产级 SaaS 或公开稳定安装版。** 本仓库以独立根提交建立，不继承旧公开或内部 Git 历史。本次仅发布源码和版本说明，不提供 Windows ZIP。GitHub 自动生成的 Source code 压缩包不是 Windows 安装包。
+从一份剧本开始，整理分镜，核对每个镜头的台词、时长和费用。可以直接粘贴正文、导入 TXT 或 Word（.docx），也可以从 DramaGo 已采用的正式稿进入制作页。
+
+## 在 Windows 上打开
+
+1. [下载 Windows 64 位便携包](https://github.com/Huidian-drumer/dramago/releases/latest/download/DramaGo-Windows-x64.zip)，把整个压缩包解压到可写文件夹。
+2. 双击 **Start-DramaGo-Studio.cmd**，保持启动窗口打开。浏览器会打开本机制作台。如果浏览器没有自动打开，复制启动窗口显示的本机地址即可。
+3. 在首页点 **导入剧本做短剧**。确认分镜后，查看可灵余额，调整模型、清晰度、声音与逐镜时长，比较样片和整集的预计灵感值。
+
+便携包内含 Node.js 运行环境。每次启动都会生成新的本机入口。浏览器里的作品跟随浏览器及本机地址，请用原浏览器打开。换设备之前，先在“设置与备份”里导出作品。个人剧本、登录凭据和云端配置由使用者保管。
+
+## 费用和运行方式
+
+本机预览支持导入、编辑、保存、整理分镜和成本估算。估算免费，实际费用以可灵结算为准。已在本机完成可灵官方 CLI 授权的用户可查看余额，默认启动关闭付费视频提交。参考图处理需要 FFmpeg。可灵 CLI 和 FFmpeg 可通过 `DRAMAGO_KLING_CLI_PATH`、`DRAMAGO_FFMPEG` 指定。
+
+完整项目还包括剧本创作、账号授权、意见反馈、样片审核、整集队列、单镜重做、MP4 合成及物料包下载。在线服务需要单独配置身份验证、模型授权、持久存储和 FFmpeg。详见 [网页服务配置](experiments/tencent-web-function/README.md)。
+
+## 从源码运行
+
+使用 Node.js 24，在项目根目录执行以下命令可启动本机预览。Windows 也可以直接双击上面的启动文件。
+
+```sh
+node scripts/build-browser-local.mjs
+node scripts/preview-production-workbench.mjs 8796 --desktop-owner
+```
+
+完整开发与测试可使用 pnpm 11 和 Chrome。先运行 `pnpm install --frozen-lockfile`，随后运行 `node scripts/package-tencent-web-function.mjs` 生成网页包，再运行 `pnpm test`。视频合成专项测试可通过 `DRAMAGO_TEST_FFMPEG` 指定 FFmpeg。
+
+## 早期 Windows 文本工作台
 
 V1.4 包含空白作品、手工写作、SQLite 草稿、版本保存/恢复/比较、CREATE/EXPAND/REWRITE/CONTINUE、独立 Writer/Validator、候选隔离、安全重新审核、Hash/CAS、保守 Story Memory 与 Markdown 导出。人物关系树已从界面移除，可靠记忆能力保留。
 
-## V1.4 开发入口
+### V1.4 开发入口
 
 Windows 10/11、Node.js 24.18+（需要 node:sqlite）、pnpm；Electron 固定 44.7.0。包元数据仍保留 0.5.0，不代表源码是旧工作台。
 
@@ -24,7 +51,7 @@ pnpm links:validate
 
 核心测试使用合成故事、受控 Provider 和临时数据库，不需要真实 API Key。`pnpm desktop:start` 为开发启动；若安装策略未执行 Electron 下载脚本，应按 Electron 官方说明安装锁定运行时。开发与 QA 必须使用隔离数据目录。名称含 real 的脚本不属于默认无费用测试，未经授权不要运行。
 
-Windows 打包入口 `pnpm desktop:package` 仅保留源码能力；本阶段不执行打包。不得直接把本地服务开放到公网。真实文学质量、Validator 语义精度、市场验证、公开稳定性和多租户安全不由本次工程测试证明。没有视频/TTS。
+早期 Electron 文本版本的打包入口为 `pnpm desktop:package`。本机服务仅用于本机访问。
 
 - [V1.4 版本说明](RELEASE_NOTES_V1.4.md)
 - [V1.4 开发与数据安全](docs/V1_4_TEXT_STUDIO.md)

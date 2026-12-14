@@ -1,0 +1,43 @@
+{
+  admin off
+  persist_config off
+  auto_https off
+  grace_period 360s
+  log {
+    output discard
+  }
+  servers {
+    protocols h1 h2
+    strict_sni_host on
+    timeouts {
+      read_header 15s
+      read_body 330s
+      read_body_idle 330s
+      write 360s
+      write_idle 360s
+      idle 360s
+    }
+  }
+}
+https://dramago.cc {
+  bind 0.0.0.0
+  tls "{$CREDENTIALS_DIRECTORY}/tls-cert" "{$CREDENTIALS_DIRECTORY}/tls-key"
+  reverse_proxy 127.0.0.1:9000 {
+    header_up Host dramago.cc
+    header_up X-Forwarded-Host dramago.cc
+    header_up X-Forwarded-Proto https
+    header_up -Forwarded
+    lb_try_duration 0s
+    transport http {
+      dial_timeout 5s
+      response_header_timeout 360s
+      read_timeout 360s
+      write_timeout 330s
+    }
+  }
+}
+https://www.dramago.cc {
+  bind 0.0.0.0
+  tls "{$CREDENTIALS_DIRECTORY}/tls-cert" "{$CREDENTIALS_DIRECTORY}/tls-key"
+  redir https://dramago.cc{uri} 308
+}

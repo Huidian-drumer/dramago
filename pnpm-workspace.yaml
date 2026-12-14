@@ -1,4 +1,9 @@
 allowBuilds:
   esbuild: true
+  workerd: true
+minimumReleaseAgeExclude:
+  - miniflare@5.20261012.1-beta
+  - wrangler@4.151.1
 onlyBuiltDependencies:
   - esbuild
+  - workerd

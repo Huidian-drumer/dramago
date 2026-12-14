@@ -1,0 +1,125 @@
+{
+  "schema": "dramago-web-function-package-v1",
+  "files": {
+    ".env.example": {
+      "bytes": 754,
+      "sha256": "d734c47cfaf5ff187e3990370004ae7f813925d5773f054ec6d0004328beebb7"
+    },
+    "backend/gate-d-auth-bridge-core.js": {
+      "bytes": 20672,
+      "sha256": "b90b2e1ad9da63d1fe2901f2c9d931e01cc638bc14edfb61c01313417390cbdb"
+    },
+    "backend/gate-d-auth-bridge.js": {
+      "bytes": 2524,
+      "sha256": "89eb343b211d138aaf4b419e756f40aefc0a1ca7dfbf299c8969238502201766"
+    },
+    "backend/gate-d-provider-channel-core.js": {
+      "bytes": 20275,
+      "sha256": "e8d215d1aa60046d81c46f6d585c75ea888e614ae74b17b25e9cf7c59c9a5160"
+    },
+    "handler.mjs": {
+      "bytes": 3891,
+      "sha256": "ed6343552ecdefda6b4c0bbf6151707bd937ade54421b5e0c10c7c1505344d52"
+    },
+    "licenses/LICENSE-cloudbase-2.28.6": {
+      "bytes": 12575,
+      "sha256": "92d7d7d2d4771b84f44e38dc59052faae8e3cd0a234a62de6180a1c6746c979e"
+    },
+    "licenses/NOTICE-cloudbase.md": {
+      "bytes": 1981,
+      "sha256": "961809917b34716313a9621fa25d061de19621e6f77e562ef217ab37b559a114"
+    },
+    "package.json": {
+      "bytes": 171,
+      "sha256": "e0aaa7f123de047e5d4d65cb03d675385a7d26146c4ce2e5c8b153ff4d5af29a"
+    },
+    "public/browser-local/backup.js": {
+      "bytes": 5453,
+      "sha256": "78d6771adacda9fcc95bd396566b1043eb44e25812a0d400774486c4ee3cb652"
+    },
+    "public/browser-local/domain.js": {
+      "bytes": 14550,
+      "sha256": "0e5d60d41e3ec076b25da05f924805cc5fe34b3786633b0ac28932e1de02823b"
+    },
+    "public/browser-local/entry.js": {
+      "bytes": 33211,
+      "sha256": "ce13bf1785c3f813db5b46528262c58055dff59e6c3eed80e156ed9bd1195fb4"
+    },
+    "public/browser-local/pipeline.js": {
+      "bytes": 11582,
+      "sha256": "8eaf1a3adc760f705a5c3421b66771dee117aa2fc35651510763c9baf383668c"
+    },
+    "public/browser-local/service.js": {
+      "bytes": 16096,
+      "sha256": "82fe402926c9d1ee592b462d5bfdbee491dbce1844b948c1f8a11d2d8d14e471"
+    },
+    "public/browser-local/store.js": {
+      "bytes": 7235,
+      "sha256": "437387bc30510519d9181887caf5532ab348bd5d37feed16802d74a4f25b1c43"
+    },
+    "public/cloudbase.full.2.28.6.js": {
+      "bytes": 782972,
+      "sha256": "76818f2747d79f4c2b694c201507bb3a9a90ac170592ce94545791dff98756e4"
+    },
+    "public/index.html": {
+      "bytes": 6153,
+      "sha256": "3270c16a14b980f66a800ed7c590845dad77e45490df91e4acb4ed987f86c803"
+    },
+    "public/tencent-cloudbase-adapter.js": {
+      "bytes": 16629,
+      "sha256": "4665825858fd252a98688be650cebfc2edf03dd7e29125c8184746cb60c36d79"
+    },
+    "public/workbench.css": {
+      "bytes": 119045,
+      "sha256": "91ef9c5a305a6162e3b707bc08c6aec9f9147d3e0ef6a0e5684e0268144aa43a"
+    },
+    "public/workbench.js": {
+      "bytes": 233324,
+      "sha256": "0f766c95f6c026b06b4efe4c3231e399b7e4e5010b5a701402badfc6300a78c4"
+    },
+    "public/worker/content-mechanisms.js": {
+      "bytes": 5067,
+      "sha256": "62cbc3231306d6f0d49aa5066d0897cbfa8725ca947fa4c3492dc02e3eb3b51d"
+    },
+    "public/worker/core.js": {
+      "bytes": 86989,
+      "sha256": "99d5c3bec1474183701c9682024bea49ddffab65484a8362c23c9130fed040af"
+    },
+    "public/worker/provider-registry.js": {
+      "bytes": 8642,
+      "sha256": "9a5d1f65a5ae52479caeb77efd0b25d0e8cc373bb9757480c4f33620baa472bf"
+    },
+    "README.md": {
+      "bytes": 8687,
+      "sha256": "0696a0079bdede1f8e2c431f38407dc0972c493c49fce5985a4b49cea9c51d94"
+    },
+    "safe-custom-transport.mjs": {
+      "bytes": 10976,
+      "sha256": "3a76e281fd43671b99bd585d60921337fb6e4ec8b7bd718826665c4eda5d8bf6"
+    },
+    "scf_bootstrap": {
+      "bytes": 103,
+      "sha256": "9a23e0a5a38d3d8c8b7bb98edd71fc10158d8129f9a08db31895098e60f0119c"
+    },
+    "server.mjs": {
+      "bytes": 5684,
+      "sha256": "3eda92fc0871a5954d5da89aebd20c162607a27470eef7c0a1a72e7efa4d3d7c"
+    },
+    "verification-page.mjs": {
+      "bytes": 6106,
+      "sha256": "5615195b19b58d3f3de4d45e7324423742f0824cdfe439d6525c6752c983c7b3"
+    },
+    "worker/content-mechanisms.mjs": {
+      "bytes": 5067,
+      "sha256": "62cbc3231306d6f0d49aa5066d0897cbfa8725ca947fa4c3492dc02e3eb3b51d"
+    },
+    "worker/core.mjs": {
+      "bytes": 86990,
+      "sha256": "297bf83b9a12db898eed7e1e7d592ef055079c2527daea966b874bf154565d66"
+    },
+    "worker/provider-registry.mjs": {
+      "bytes": 8642,
+      "sha256": "9a5d1f65a5ae52479caeb77efd0b25d0e8cc373bb9757480c4f33620baa472bf"
+    }
+  }
+}

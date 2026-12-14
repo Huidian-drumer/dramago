@@ -1,11 +1,13 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { storyImagePaths } from '../experiments/tencent-web-function/story-images.mjs';
 
 const root = process.cwd();
 const port = Number(process.argv[2] || 4173);
 const routes = new Map([
   ['/', ['web/index.html', 'text/html; charset=utf-8']],
+  ...storyImagePaths.map(image => ['/' + image, [image, 'image/webp']]),
   ['/workbench.css', ['web/styles.css', 'text/css; charset=utf-8']],
   ['/workbench.js', ['web/app.js', 'text/javascript; charset=utf-8']]
 ]);

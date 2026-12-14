@@ -61,6 +61,11 @@ const registry = Object.freeze({
 });
 
 export const DEFAULT_PROVIDER_ID = 'deepseek';
+// Hosted proxies accept only registry-owned HTTPS destinations. A custom URL
+// needs a separate SSRF-reviewed transport and is never enabled by this list.
+export const HOSTED_PROVIDER_IDS = Object.freeze(Object.values(registry)
+  .filter(provider => provider.endpoint?.startsWith('https://'))
+  .map(provider => provider.provider_id));
 export const DEFAULT_WRITER_MODEL_BY_PROVIDER = Object.freeze(Object.fromEntries(
   Object.values(registry).map((item) => [item.provider_id, item.default_writer_model])
 ));

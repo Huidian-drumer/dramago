@@ -1,4 +1,4 @@
-import { legacyHtml, legacyJs, workbenchCss, workbenchHtml, workbenchJs } from './assets.mjs';
+import { legacyHtml, legacyJs, storyImages, workbenchCss, workbenchHtml, workbenchJs } from './assets.mjs';
 import {
   OUTPUT_LIMITS,
   CONTENT_INTELLIGENCE_PIPELINE_ID,
@@ -2796,6 +2796,8 @@ export default {
       if (url.pathname === '/' || url.pathname === '/index.html') return asset(workbenchHtml, 'text/html; charset=utf-8');
       if (url.pathname === '/workbench.css') return asset(workbenchCss, 'text/css; charset=utf-8');
       if (url.pathname === '/workbench.js') return asset(workbenchJs, 'text/javascript; charset=utf-8');
+      const image = storyImages.get(url.pathname);
+      if (image) return asset(Uint8Array.from(atob(image), char => char.charCodeAt(0)), 'image/webp');
       if (url.pathname === '/experience' || url.pathname === '/experience/') return asset(legacyHtml, 'text/html; charset=utf-8');
       if (url.pathname === '/experience/app.js') return asset(legacyJs, 'text/javascript; charset=utf-8');
       return new Response('Not found', { status: 404 });

@@ -14,9 +14,14 @@ const ROUTING_DIAGNOSTIC_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 const DRAFT_SAVE_DEBOUNCE_MS = 40;
 const localTokenMeta = document.querySelector('meta[name="dramago-local-token"]')?.content || '';
 const LOCAL_TOKEN = localTokenMeta === '__DRAMAGO_LOCAL_TOKEN__' ? '' : localTokenMeta;
+const BROWSER_LOCAL = Boolean(window.DramaGoBrowser);
+const PERSISTENT_RUNTIME = Boolean(LOCAL_TOKEN || BROWSER_LOCAL);
+if (BROWSER_LOCAL) localStorage.removeItem(MODEL_SELECTION_KEY);
 const operationLabels = { CREATE: '整篇生成', EXPAND: '扩写', REWRITE: '改写', CONTINUE: '续写', MANUAL_EDIT: '手动保存', RESTORE: '历史恢复' };
 const operationActions = { CREATE: '生成完整短剧', EXPAND: '生成扩写候选', REWRITE: '生成改写候选', CONTINUE: '生成续写候选' };
 const authoringOperations = new Set(['CREATE', 'EXPAND', 'REWRITE', 'CONTINUE']);
+const targetLengths = ['1200', '2000', '3000', '5000'];
+const narrativePersons = ['第一人称', '第二人称', '第三人称'];
 
 const emptyForm = () => ({
   context: '',
@@ -68,10 +73,15 @@ const state = {
   taskPollTimer: null,
   localRuntime: null,
   localWorks: [],
+  recycleWorks: [],
+  accountLocked: false,
+  accountDegraded: false,
+  initializationError: null,
+  useContentPlanner: false,
   modelSelection: null,
   providerSettingsView: { mode: 'list', providerId: null },
   stopping: false,
-  composerCollapsed: true,
+  composerCollapsed: window.matchMedia('(max-width: 900px)').matches,
   overview: null,
   workSearch: '',
   draftId: null,
@@ -83,6 +93,45 @@ const state = {
   memoryDisclosureState: {}
 };
 let saveCurrentPromise = null;
+let accountViewEpoch = 0;
+let productionView = null;
+let productionMedia = null;
+let pendingLoginDraft = null;
+
+const storyCases = [
+  {
+    id: 'type', genre: '身份反转', title: '签字的人', scene: '内景 · 老印厂 · 白天',
+    film: 'sign', stillAlt: '车间窗前，校对员阿棠从字盘旁抬起眼。',
+    hook: ['厂长让她去拿印泥。', '买方却说，这份合同得她签。'],
+    action: '厂长把转让合同推到桌子中央。校对员阿棠站在门边，手指上还沾着油墨。',
+    lines: [['厂长', '小棠，把印泥拿来。'], ['买方', '章先放着。这套字，得她签。']],
+    ending: '阿棠没有去拿印泥。她拉开桌边最后一把椅子，坐了下来。',
+    craft: '让身份揭晓带来一个选择。把签字权埋在开场，再续写阿棠为老师傅争取的条件。',
+    nextBeat: '从阿棠坐下后接着写。让她为留下两位排字师傅开出条件，用动作写出厂长态度的转变。'
+  },
+  {
+    id: 'home', genre: '家庭情感', title: '一双拖鞋', scene: '内景 · 母亲家玄关 · 傍晚',
+    film: 'slippers', stillAlt: '夕阳落进玄关，一双旧拖鞋正对着女儿的行李箱。',
+    hook: ['她说，只回来拿个东西。', '门里那双拖鞋，还朝着她。'],
+    action: '女儿拎着行李站在门垫外。母亲绕过箱子，把门又推开了一点。',
+    lines: [['女儿', '我就回来拿个东西。'], ['母亲', '鞋柜第二层。你那双还在。']],
+    ending: '女儿低下头，把行李箱的拉杆轻轻按了回去。',
+    craft: '用局部改写打磨两句对白，保留收起拉杆的动作，让观众自己读出和解。',
+    nextBeat: '从女儿收起行李箱拉杆后接着写。让这对母女边做一件家常事边交谈，用一个动作透露女儿愿意留下。'
+  },
+  {
+    id: 'station', genre: '轻悬疑', title: '末班广播', scene: '外景 · 末班车站台 · 夜',
+    film: 'radio', stillAlt: '雨后的空站台上，一只旧喇叭挂在柱子上。',
+    hook: ['末班车已经开走。', '广播里，忽然响起她的名字。'],
+    action: '末班车已经开走，广播却喊许棠去失物处。她刚要应声，值班员一把按住了话筒。',
+    lines: [['许棠', '我没丢东西。'], ['值班员', '昨晚来领的人，也是这么说的。']],
+    ending: '他翻开值班本。昨晚的签收栏里，是许棠自己的笔迹。',
+    craft: '续写时接住“昨晚的签名”这条线索，用内容检查核对新一幕的人物和时间。',
+    nextBeat: '从许棠认出自己的笔迹后接着写。她今天才到这座城，让她用一个可以查证的细节追问值班员，只揭开一层谜底。'
+  }
+];
+let featuredCase = storyCases[0];
+let initialHomeAnchor = ['#goodCases', '#ideaDesk'].includes(location.hash) ? location.hash : null;
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/gu, (character) => ({
@@ -141,8 +190,8 @@ function setProvider(provider) {
   pill.classList.remove('checking', 'ready', 'missing');
   if (provider?.configured) {
     pill.classList.add('ready');
-    pill.querySelector('span').textContent = 'AI 服务已配置';
-    pill.title = '这里只表示本机已保存服务配置；本次 Writer / Validator 以提交摘要为准';
+    pill.querySelector('span').textContent = BROWSER_LOCAL ? 'AI 创作 · 使用前确认授权' : 'AI 服务已配置';
+    pill.title = BROWSER_LOCAL ? '作品按账号独立保存在此浏览器；AI 调用前确认第三方发送与费用' : '这里只表示本机已保存服务配置；本次 Writer / Validator 以提交摘要为准';
   } else {
     pill.classList.add('missing');
     pill.querySelector('span').textContent = '模型待配置';
@@ -184,13 +233,21 @@ function normalizeModelSelection(selection) {
 }
 
 function rememberModelSelection(selection) {
-  state.modelSelection = normalizeModelSelection(selection);
-  if (state.modelSelection) localStorage.setItem(MODEL_SELECTION_KEY, JSON.stringify(state.modelSelection));
+  state.modelSelection = BROWSER_LOCAL && selection ? {
+    provider_id: selection.writer_provider_id || selection.provider_id,
+    writer_provider_id: selection.writer_provider_id || selection.provider_id,
+    writer_model_id: selection.writer_model_id,
+    validator_provider_id: selection.validator_provider_id,
+    validator_model_id: selection.validator_model_id
+  } : normalizeModelSelection(selection);
+  if (!BROWSER_LOCAL && state.modelSelection) localStorage.setItem(MODEL_SELECTION_KEY, JSON.stringify(state.modelSelection));
 }
 
-function modelSelectionHtml() {
+function modelPickerFieldsHtml() {
   if (!state.localRuntime) return '';
-  const selected = normalizeModelSelection(state.modelSelection);
+  const selected = BROWSER_LOCAL ? state.modelSelection : normalizeModelSelection(state.modelSelection);
+  const writerAvailable = availableWriterModels().some(item => item.providerId === selected?.writer_provider_id && item.modelId === selected?.writer_model_id);
+  const validatorAvailable = availableValidatorModels().some(item => item.providerId === selected?.validator_provider_id && item.modelId === selected?.validator_model_id);
   const writerOptions = availableWriterModels().map((item) => `<option value="${escapeAttribute(`${item.providerId}|${item.modelId}`)}"
     ${selected?.writer_provider_id === item.providerId && selected?.writer_model_id === item.modelId ? 'selected' : ''}>
     ${escapeHtml(item.providerName)} · ${escapeHtml(item.displayName)}${item.configured ? '' : '（未配置 Key）'}</option>`).join('');
@@ -199,8 +256,13 @@ function modelSelectionHtml() {
     ${escapeHtml(item.providerName)} · ${escapeHtml(item.displayName)}${item.configured ? '' : '（未配置 Key）'}</option>`).join('');
   const writerTitle = selectedWriterLabel();
   const validatorTitle = selectedValidatorLabel();
-  return `<label class="task-model-picker"><span>Writer</span><select id="taskModelSelection" aria-label="本次 Writer 模型" title="${escapeAttribute(writerTitle)}">${writerOptions}</select></label>
-    <label class="task-model-picker"><span>Validator</span><select id="taskValidatorSelection" aria-label="本次 Validator 模型" title="${escapeAttribute(validatorTitle)}">${validatorOptions}</select></label>`;
+  return `<div class="model-picker-grid"><label class="task-model-picker"><span>写作模型</span><select id="taskModelSelection" aria-label="本次 Writer 模型" title="${escapeAttribute(writerTitle)}">${writerAvailable ? '' : '<option value="" selected disabled>请重新选择写作模型</option>'}${writerOptions}</select></label>
+    <label class="task-model-picker"><span>审核模型</span><select id="taskValidatorSelection" aria-label="本次 Validator 模型" title="${escapeAttribute(validatorTitle)}">${validatorAvailable ? '' : '<option value="" selected disabled>请重新选择审核模型</option>'}${validatorOptions}</select></label></div>`;
+}
+
+function modelSelectionHtml() {
+  const fields = modelPickerFieldsHtml();
+  return fields && `<details class="model-preferences"><summary><span>模型设置</span><small>写作与审核</small><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></summary>${fields}</details>`;
 }
 
 function operationMergeStrategy(operation = state.operation, hasSelection = Boolean(state.selection)) {
@@ -224,7 +286,7 @@ function mergeStrategyLabel(strategy) {
 }
 
 function selectedWriterLabel() {
-  const selected = normalizeModelSelection(state.modelSelection);
+  const selected = BROWSER_LOCAL ? state.modelSelection : normalizeModelSelection(state.modelSelection);
   const model = availableWriterModels().find((item) => item.providerId === selected?.writer_provider_id
     && item.modelId === selected?.writer_model_id);
   if (model) return `${model.providerName} · ${model.displayName}`;
@@ -232,7 +294,7 @@ function selectedWriterLabel() {
 }
 
 function selectedValidatorLabel() {
-  const selected = normalizeModelSelection(state.modelSelection);
+  const selected = BROWSER_LOCAL ? state.modelSelection : normalizeModelSelection(state.modelSelection);
   const model = availableValidatorModels().find((item) => item.providerId === selected?.validator_provider_id
     && item.modelId === selected?.validator_model_id);
   return model ? `${model.providerName} · ${model.displayName}` : '由服务端配置';
@@ -249,7 +311,7 @@ function operationSummaryHtml() {
       <span><small>本次操作</small><strong>${escapeHtml(operation ? operationLabels[operation] : '请重新选择')}</strong></span>
       <span><small>来源版本</small><strong>${escapeHtml(state.currentVersion ? displayVersion(state.currentVersion) : '新作品')}</strong></span>
     </div>
-    <details class="task-contract-details"><summary>来源版本与高级操作契约</summary><div>
+    <details class="task-contract-details"><summary>查看修改范围与版本信息</summary><div>
       <span><small>修改范围</small><strong>${escapeHtml(scope)}</strong></span>
       <span><small>合并方式</small><strong>${escapeHtml(mergeStrategyLabel(strategy))}</strong></span>
       <span><small>输出类型</small><strong>${escapeHtml(expectedOutputKind(operation, Boolean(state.selection)))}</strong></span>
@@ -324,9 +386,25 @@ function assertTaskContract(task, expected) {
 }
 
 function updateHeader() {
+  $('[data-action="login-private"]').hidden = !BROWSER_LOCAL || !state.accountLocked || Boolean(state.initializationError);
+  document.body.dataset.accountLocked = String(state.accountLocked);
+  const privateNotice = $('#privateStatusNotice');
+  if (privateNotice) {
+    privateNotice.hidden = !state.initializationError && !state.accountDegraded;
+    privateNotice.textContent = state.initializationError
+      ? '账号组件暂不可用，私人作品保持锁定。请检查网络后重新加载页面。'
+      : state.accountDegraded ? state.accountLocked ? '账号连接暂时中断，身份尚未验证，私人作品保持锁定。请恢复网络后重新登录。' : '账号连接暂时中断。本地作品仍可编辑和备份；AI 与反馈提交需恢复连接后确认。' : '';
+  }
+  const activeNavigation = state.view === 'overview' ? 'show-overview' : 'show-editor';
+  $$('.navigation-rail .rail-button').forEach(button => {
+    const active = button.dataset.action === activeNavigation;
+    button.classList.toggle('active', active);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  });
   $('#headerWorkTitle').textContent = state.editorTitle || state.work?.title || '新作品';
   const draftText = state.draftSaveState === 'saving' ? '正在保存草稿'
-    : state.draftSaveState === 'saved' && state.dirty ? '草稿已保存' : null;
+    : state.draftSaveState === 'saved' && state.dirty ? (BROWSER_LOCAL ? '本地已保存 · 未备份' : '草稿已保存') : null;
   setSync(state.lastError ? 'error' : state.draftSaveState === 'saving' || state.dirty ? 'unsaved' : '',
     state.lastError ? '操作未完成' : draftText || (state.dirty ? '有未保存修改' : state.currentVersion ? '已保存' : state.work ? '空白作品' : '新作品'));
   const checks = state.candidate?.checks || [];
@@ -345,8 +423,9 @@ function updateHeader() {
 }
 
 function syncBusyControls() {
+  $('.composer')?.classList.toggle('busy', state.busy);
   $$('[data-action="generate"], #composerInput, #ideaInput').forEach((element) => {
-    element.disabled = state.busy;
+    element.disabled = state.busy || (element.dataset.action === 'generate' && !state.operation);
   });
 }
 
@@ -356,7 +435,7 @@ function draftKey(workId = state.work?.id) {
 
 function persistDraft({ remote = true } = {}) {
   state.draftRevision += 1;
-  localStorage.setItem(draftKey(), JSON.stringify({
+  if (!BROWSER_LOCAL) localStorage.setItem(draftKey(), JSON.stringify({
     workId: state.work?.id || null,
     title: state.editorTitle,
     body: state.editorBody,
@@ -368,13 +447,19 @@ function persistDraft({ remote = true } = {}) {
     draftRevision: state.draftRevision,
     draftId: state.draftId,
     operationDraftConsumed: state.operationDraftConsumed,
+    selection: state.selection ? {
+      start: state.selection.start,
+      end: state.selection.end,
+      text: state.selection.text,
+      sourceVersionId: state.selection.sourceVersionId
+    } : null,
     form: state.form
   }));
   if (remote) schedulePersistentDraft();
 }
 
 function schedulePersistentDraft() {
-  if (!LOCAL_TOKEN || !state.work?.id || !isAuthoringOperation(state.operation)) return;
+  if (!PERSISTENT_RUNTIME || !state.work?.id || (!BROWSER_LOCAL && !isAuthoringOperation(state.operation))) return;
   clearTimeout(state.draftSaveTimer);
   state.draftSaveState = 'saving';
   updateHeader();
@@ -382,17 +467,24 @@ function schedulePersistentDraft() {
 }
 
 async function flushPersistentDraft() {
-  if (!LOCAL_TOKEN || !state.work?.id || !isAuthoringOperation(state.operation)) return null;
+  const epoch = accountViewEpoch;
+  if (!PERSISTENT_RUNTIME || !state.work?.id || (!BROWSER_LOCAL && !isAuthoringOperation(state.operation))) return null;
   const revision = state.draftRevision;
   const snapshot = {
     work_id: state.work.id,
-    operation: state.operation,
+    operation: state.operation || (BROWSER_LOCAL ? 'MANUAL_EDIT' : null),
     draft_id: state.draftId,
     source_version_id: state.currentVersion?.id || null,
     title: state.editorTitle,
     body: state.editorBody,
     instruction: state.form.instruction,
     form: state.form,
+    selection: state.selection ? {
+      start: state.selection.start,
+      end: state.selection.end,
+      selected_text: state.selection.text,
+      source_version_id: state.selection.sourceVersionId
+    } : null,
     status: state.operationDraftConsumed && !state.form.instruction.trim() ? 'consumed' : 'active',
     revision
   };
@@ -405,8 +497,10 @@ async function flushPersistentDraft() {
     }
     return saved;
   } catch (error) {
-    if (error.code !== 'DRAFT_REVISION_CONFLICT') {
+    if (epoch !== accountViewEpoch) return null;
+    if (BROWSER_LOCAL || error.code !== 'DRAFT_REVISION_CONFLICT') {
       state.draftSaveState = 'error';
+      if (BROWSER_LOCAL) state.lastError = error;
       updateHeader();
     }
     return null;
@@ -414,7 +508,7 @@ async function flushPersistentDraft() {
 }
 
 async function loadPersistentDraft(workId, operation) {
-  if (!LOCAL_TOKEN || !workId || !isAuthoringOperation(operation)) return null;
+  if (!PERSISTENT_RUNTIME || !workId || (!BROWSER_LOCAL && !isAuthoringOperation(operation))) return null;
   try {
     const payload = await api(`/api/local/draft?work_id=${encodeURIComponent(workId)}&operation=${encodeURIComponent(operation)}`);
     const edit = payload.edit_draft;
@@ -432,6 +526,12 @@ async function loadPersistentDraft(workId, operation) {
       draftId: op?.draft_id || edit?.draft_id || null,
       draftRevision: Math.max(Number(edit?.revision || 0), Number(op?.revision || 0)),
       operationDraftConsumed: op?.status === 'consumed',
+      selection: op?.selection ? {
+        start: Number(op.selection.start),
+        end: Number(op.selection.end),
+        text: String(op.selection.selected_text || ''),
+        sourceVersionId: op.selection.source_version_id || null
+      } : null,
       form: { ...emptyForm(), ...(op?.form || {}), instruction: op?.status === 'active' ? op.instruction || '' : '' },
       operationSelectedAt: op?.updated_at || null
     };
@@ -441,14 +541,17 @@ async function loadPersistentDraft(workId, operation) {
 }
 
 async function consumePersistentDraft() {
-  if (!LOCAL_TOKEN || !state.work?.id || !state.draftId || !isAuthoringOperation(state.operation)) return;
+  const epoch = accountViewEpoch;
+  if (!PERSISTENT_RUNTIME || !state.work?.id || !state.draftId || !isAuthoringOperation(state.operation)) return;
   await api('/api/local/draft/consume', { method: 'POST', body: JSON.stringify({
     work_id: state.work.id, operation: state.operation, draft_id: state.draftId
   }) }).catch(() => {});
+  if (epoch !== accountViewEpoch) return;
   state.operationDraftConsumed = true;
 }
 
 function loadDraft(workId) {
+  if (BROWSER_LOCAL) return null;
   try {
     return JSON.parse(localStorage.getItem(draftKey(workId)) || 'null');
   } catch {
@@ -457,7 +560,7 @@ function loadDraft(workId) {
 }
 
 async function loadLocalAuthoringOperation(workId) {
-  if (!LOCAL_TOKEN || !workId) return null;
+  if (!PERSISTENT_RUNTIME || !workId) return null;
   try {
     const payload = await api(`/api/local/authoring-state?work_id=${encodeURIComponent(workId)}`);
     return isAuthoringOperation(payload.operation_state?.operation) ? payload.operation_state : null;
@@ -467,7 +570,7 @@ async function loadLocalAuthoringOperation(workId) {
 }
 
 async function persistLocalAuthoringOperation() {
-  if (!LOCAL_TOKEN || !state.work?.id || !isAuthoringOperation(state.operation)) return !LOCAL_TOKEN || !state.work?.id;
+  if (!PERSISTENT_RUNTIME || !state.work?.id || !isAuthoringOperation(state.operation)) return !PERSISTENT_RUNTIME || !state.work?.id;
   try {
     await api('/api/local/authoring-state', {
       method: 'POST',
@@ -488,6 +591,7 @@ function isAuthoringOperation(operation) {
 }
 
 function recordRoutingEvent(eventType, details = {}) {
+  if (BROWSER_LOCAL) return;
   try {
     const now = Date.now();
     const previous = JSON.parse(localStorage.getItem(ROUTING_DIAGNOSTIC_KEY) || '[]');
@@ -512,6 +616,7 @@ function recordRoutingEvent(eventType, details = {}) {
 }
 
 function recentWorks() {
+  if (BROWSER_LOCAL) return [];
   try {
     const value = JSON.parse(localStorage.getItem(RECENT_WORKS_KEY) || '[]');
     return Array.isArray(value) ? value : [];
@@ -525,10 +630,12 @@ function rememberWork(work) {
   if (state.localRuntime) {
     state.localWorks = [{ ...work, updated_at: new Date().toISOString() }, ...state.localWorks.filter((item) => item.id !== work.id)];
   }
-  const next = [{ id: work.id, title: work.title || state.editorTitle || '未命名短剧', updatedAt: new Date().toISOString() },
-    ...recentWorks().filter((item) => item.id !== work.id)].slice(0, 12);
-  localStorage.setItem(RECENT_WORKS_KEY, JSON.stringify(next));
-  localStorage.setItem(WORK_KEY, work.id);
+  if (!BROWSER_LOCAL) {
+    const next = [{ id: work.id, title: work.title || state.editorTitle || '未命名短剧', updatedAt: new Date().toISOString() },
+      ...recentWorks().filter((item) => item.id !== work.id)].slice(0, 12);
+    localStorage.setItem(RECENT_WORKS_KEY, JSON.stringify(next));
+    localStorage.setItem(WORK_KEY, work.id);
+  }
   const url = new URL(location.href);
   url.searchParams.set('work_id', work.id);
   history.replaceState({}, '', url);
@@ -538,10 +645,41 @@ function forgetCurrentPointer() {
   localStorage.removeItem(WORK_KEY);
   const url = new URL(location.href);
   url.searchParams.delete('work_id');
+  url.searchParams.delete('production_version');
+  url.searchParams.delete('production_job');
   history.replaceState({}, '', url);
 }
 
 async function api(path, options = {}) {
+  if (BROWSER_LOCAL) {
+    const epoch = accountViewEpoch;
+    try {
+      const result = await window.DramaGoBrowser.request(path, options);
+      if (epoch !== accountViewEpoch) throw Object.assign(new Error('账号已变化，请在当前账号重新打开作品。'), { code: 'ACCOUNT_UI_CHANGED' });
+      return result;
+    } catch (error) {
+      if (epoch !== accountViewEpoch) throw Object.assign(new Error('账号已变化，原账号的操作已停止。'), { code: 'ACCOUNT_UI_CHANGED' });
+      const explanation = {
+        PROVIDER_HTTP_401: '模型服务未接受当前 Key，请核对后再试。',
+        PROVIDER_HTTP_402: '模型账号额度不足，请在服务商页面核对余额。',
+        PROVIDER_HTTP_403: '当前 Key 没有使用该模型的权限，请核对授权。',
+        PROVIDER_HTTP_429: '模型服务当前请求过多，请稍后确认重试。',
+        PROVIDER_HTTP_500: '模型服务暂时出现问题，请稍后确认重试。',
+        PROVIDER_HTTP_502: '模型服务暂时连接失败，请稍后确认重试。',
+        PROVIDER_HTTP_503: '模型服务暂时不可用，请稍后确认重试。',
+        PROVIDER_TIMEOUT: '请求超时，远端结果和费用可能无法确认。请保留当前内容，再决定是否重试。',
+        NETWORK_ERROR: '网络连接中断，远端结果和费用可能无法确认。请保留当前内容，再决定是否重试。',
+        CUSTOM_ENDPOINT_REJECTED: '自定义接口地址未通过安全检查，请使用完整的 HTTPS 公网地址。',
+        CUSTOM_ENDPOINT_NOT_PUBLIC: '自定义接口必须是可公开访问的公网服务，请更换地址。',
+        CUSTOM_REQUEST_INVALID: '自定义接口请求不符合要求，请核对接口地址与模型设置。',
+        CUSTOM_DNS_FAILED: '暂时无法解析自定义接口域名，请核对地址后再试。',
+        CUSTOM_REDIRECT_REJECTED: '自定义接口返回了重定向，请直接填写最终 API 请求地址。',
+        CUSTOM_PROVIDER_DISABLED: '当前未启用自定义接口，请先在设置中保存接口与模型。'
+      }[error.code];
+      if (explanation) error.message = explanation;
+      throw error;
+    }
+  }
   const response = await fetch(path, {
     ...options,
     headers: {
@@ -563,13 +701,17 @@ async function api(path, options = {}) {
 }
 
 async function refreshLocalRuntime() {
-  if (!LOCAL_TOKEN) return null;
+  if (!PERSISTENT_RUNTIME) return null;
+  const epoch = accountViewEpoch;
   try {
     const [status, works] = await Promise.all([api('/api/local/status'), api('/api/local/works')]);
     state.localRuntime = status;
+    if (typeof status.account_storage_locked === 'boolean') state.accountLocked = status.account_storage_locked;
+    state.accountDegraded = status.session_degraded === true;
+    state.initializationError = status.initialization_error || null;
     state.localWorks = works.works || [];
     let remembered = null;
-    try { remembered = JSON.parse(localStorage.getItem(MODEL_SELECTION_KEY) || 'null'); } catch {}
+    try { if (!BROWSER_LOCAL) remembered = JSON.parse(localStorage.getItem(MODEL_SELECTION_KEY) || 'null'); } catch {}
     rememberModelSelection(state.modelSelection || remembered || {
       provider_id: status.provider?.writer_provider_id || status.provider?.provider_id,
       writer_provider_id: status.provider?.writer_provider_id || status.provider?.provider_id,
@@ -579,6 +721,7 @@ async function refreshLocalRuntime() {
     });
     return status;
   } catch {
+    if (epoch !== accountViewEpoch) return null;
     state.localRuntime = null;
     state.localWorks = [];
     return null;
@@ -594,11 +737,11 @@ async function hashDocument(title, body) {
 function topDocumentBar(active = 'story', options = {}) {
   return `
     <div class="document-header">
-      <div class="document-tabs" role="tablist" aria-label="作品视图">
+      <div class="document-tabs" role="group" aria-label="作品视图">
         <button class="document-tab ${active === 'story' ? 'active' : ''}" type="button" data-action="show-editor">正文</button>
         <button class="document-tab ${active === 'candidate' ? 'active' : ''}" type="button" data-action="show-candidate" ${state.candidate ? '' : 'disabled'}>候选</button>
         <button class="document-tab ${active === 'compare' ? 'active' : ''}" type="button" data-action="show-compare" ${state.versions.length >= 2 ? '' : 'disabled'}>比较</button>
-        <button class="document-tab ${active === 'overview' ? 'active' : ''}" type="button" data-action="show-overview" ${state.work ? '' : 'disabled'}>作品全貌</button>
+        <button class="document-tab ${active === 'overview' ? 'active' : ''}" type="button" data-action="show-overview" ${state.work ? '' : 'disabled'}>故事全貌</button>
       </div>
       <div class="header-context">
         <span class="version-badge">${escapeHtml(options.version || displayVersion(state.currentVersion))}</span>
@@ -611,12 +754,13 @@ function topDocumentBar(active = 'story', options = {}) {
 function memoryEvidenceButton(item) {
   const evidence = item?.evidence?.[0];
   if (!evidence?.version_id || !Number.isInteger(evidence.start)) return '';
-  return `<button class="evidence-link" type="button" data-evidence-version="${escapeAttribute(evidence.version_id)}" data-evidence-start="${evidence.start}" data-evidence-end="${evidence.end}">定位正文证据</button>`;
+  return `<button class="evidence-link" type="button" data-evidence-version="${escapeAttribute(evidence.version_id)}" data-evidence-start="${escapeAttribute(evidence.start)}" data-evidence-end="${escapeAttribute(evidence.end)}">定位正文证据</button>`;
 }
 
 function overviewList(items, key, emptyText) {
   if (!items?.length) return `<p class="overview-empty">${escapeHtml(emptyText)}</p>`;
-  return `<ul class="overview-list">${items.map((item) => `<li><div><strong>${escapeHtml(item[key] || item.name || '未命名')}</strong><small>${escapeHtml(item.time_context || item.state || item.status || '时间未确认')} · ${escapeHtml(item.truth_status === 'character_claim' ? '人物说法' : item.truth_status === 'interpretation' ? '解释/推断' : item.certainty === 'confirmed' ? '客观事实 · 有证据' : '待确认')}</small>${item.author_review ? `<small>作者标记：${escapeHtml(item.author_review)}</small>` : ''}</div><div class="memory-item-actions">${memoryEvidenceButton(item)}${item.id ? `<button class="text-button" type="button" data-memory-action="mark_uncertain" data-memory-item-id="${escapeAttribute(item.id)}">标为存疑</button><button class="text-button" type="button" data-memory-action="confirm" data-memory-item-id="${escapeAttribute(item.id)}">确认</button><button class="text-button" type="button" data-memory-action="flag_incorrect" data-memory-item-id="${escapeAttribute(item.id)}">反馈错误</button><button class="text-button" type="button" data-memory-action="correct" data-memory-kind="${escapeAttribute(key)}" data-memory-item-id="${escapeAttribute(item.id)}">更正</button>` : ''}</div></li>`).join('')}</ul>`;
+  const statusText = item => [item.time_context || item.state, ({ resolved: '已回收 / 已解决', open: '待回收 / 未解决', active: '持续中', changed: '已变化', historical: '历史状态', unknown: '状态待确认' })[item.status]].filter(Boolean).join(' · ') || '时间未确认';
+  return `<ul class="overview-list">${items.map((item) => `<li><div><strong>${escapeHtml(item[key] || item.name || '未命名')}</strong><small>${escapeHtml(statusText(item))} · ${escapeHtml(item.truth_status === 'character_claim' ? '人物说法' : item.truth_status === 'interpretation' ? '解释/推断' : item.certainty === 'confirmed' ? '客观事实 · 有证据' : '待确认')}</small>${item.author_review ? `<small>作者标记：${escapeHtml(item.author_review)}</small>` : ''}</div><div class="memory-item-actions">${memoryEvidenceButton(item)}${item.id ? `<button class="text-button" type="button" data-memory-action="mark_uncertain" data-memory-item-id="${escapeAttribute(item.id)}">标为存疑</button><button class="text-button" type="button" data-memory-action="confirm" data-memory-item-id="${escapeAttribute(item.id)}">确认</button><button class="text-button" type="button" data-memory-action="flag_incorrect" data-memory-item-id="${escapeAttribute(item.id)}">反馈错误</button><button class="text-button" type="button" data-memory-action="correct" data-memory-kind="${escapeAttribute(key)}" data-memory-item-id="${escapeAttribute(item.id)}">更正</button>` : ''}</div></li>`).join('')}</ul>`;
 }
 
 function renderOverview() {
@@ -655,6 +799,7 @@ function renderOverview() {
 }
 
 async function showOverview() {
+  const epoch = accountViewEpoch;
   if (!state.work?.id) return toast('请先建立作品');
   state.overview = null;
   renderView('overview');
@@ -662,6 +807,7 @@ async function showOverview() {
     state.overview = await api(`/api/works/${encodeURIComponent(state.work.id)}/overview`);
     renderView('overview');
   } catch (error) {
+    if (epoch !== accountViewEpoch) return;
     state.lastError = error;
     toast(error.message);
     renderView('editor');
@@ -735,7 +881,7 @@ function selectionBindingHtml() {
       </div>
       <div class="binding-details">
         <div><span>当前作品版本</span><strong>${escapeHtml(displayVersion(state.currentVersion))}</strong></div>
-        <div data-range-start="${state.selection.start}" data-range-end="${state.selection.end}"><span>选区范围</span><strong>${codePointCount} 字 · 已绑定当前版本</strong></div>
+        <div data-range-start="${escapeAttribute(state.selection.start)}" data-range-end="${escapeAttribute(state.selection.end)}"><span>选区范围</span><strong>${codePointCount} 字 · 已绑定当前版本</strong></div>
         <div class="binding-preview"><span>所选段落预览</span><strong>“${escapeHtml(compactText(state.selection.text, 88))}”</strong></div>
       </div>
       <button class="clear-selection" type="button" data-action="clear-selection">清除选区</button>
@@ -766,50 +912,176 @@ function composerHtml() {
     </div>` : '';
   return `
     <section class="composer ${state.busy ? 'busy' : ''}" aria-label="AI 创作助手">
-      <div class="composer-heading"><div><strong>AI 创作助手</strong><small>当前正文不会被候选直接覆盖</small></div><button class="composer-collapse" type="button" data-action="toggle-composer">收起创作区</button></div>
-      ${operationSummaryHtml()}
+      <div class="composer-heading"><div><span class="assistant-mark" aria-hidden="true">✦</span><strong>创作助手</strong><small>把下一幕，写得更好</small></div><button class="composer-collapse" type="button" data-action="toggle-composer" aria-label="收起创作区">收起</button></div>
+      <div class="composer-options-row">
+        <div class="operation-picker" role="group" aria-label="创作操作">
+          ${['CREATE', 'EXPAND', 'REWRITE', 'CONTINUE'].map((item) => `<button type="button" class="${item === state.operation ? 'active' : ''}" data-operation="${item}" aria-pressed="${item === state.operation}">${operationLabels[item]}</button>`).join('')}
+        </div>
+      </div>
       <div class="composer-instruction-row">
-        <label class="instruction-label" for="composerInput">本次给 AI 的创作要求</label>
+        <label class="instruction-label" for="composerInput">你想怎么写？</label>
         <textarea id="composerInput" rows="1" aria-describedby="instructionHelp" placeholder="${escapeAttribute(placeholder)}" ${state.busy ? 'disabled' : ''}>${escapeHtml(state.form.instruction)}</textarea>
-        <small id="instructionHelp">描述希望怎样创作；这里的输入不会直接改动上方正文。</small>
+        <small id="instructionHelp">写下想补充的情节、人物或氛围。</small>
       </div>
       ${endingControls}
-      ${state.lastError ? `<div class="composer-error" role="alert">${escapeHtml(state.lastError.message || '上次操作未完成，当前正文和输入均已保留。')}${state.candidateTask?.retry_confirmation_required && state.candidateTask?.unknown_stage !== 'validate' ? '<button class="text-button" type="button" data-action="request-generation-retry">确认后重新生成</button>' : ''}</div>` : ''}
+      ${contentPlannerHtml()}
+      ${state.lastError ? `<div class="composer-error" role="alert">${escapeHtml(state.lastError.message || '上次操作未完成，当前正文和输入均已保留。')}${state.candidateTask?.retry_confirmation_required && state.candidateTask?.unknown_stage !== 'validate' ? '<button class="text-button" type="button" data-action="request-generation-retry">返回创作区重新提交</button>' : ''}</div>` : ''}
       <div class="composer-options-row">
-        <div class="operation-picker" role="tablist" aria-label="创作操作">
-          ${['CREATE', 'EXPAND', 'REWRITE', 'CONTINUE'].map((item) => `<button type="button" class="${item === state.operation ? 'active' : ''}" data-operation="${item}" aria-selected="${item === state.operation}">${operationLabels[item]}</button>`).join('')}
-        </div>
         <div class="composer-quick-settings"><button class="subtle-chip" type="button" data-action="open-settings" data-length-hint>${escapeHtml(creativeLengthLabel())}</button><button class="subtle-chip" type="button" data-action="open-settings">${escapeHtml(state.form.person)}</button></div>
       </div>
       <div class="composer-model-row">${modelSelectionHtml()}</div>
       <div class="composer-submit-row">
-        <span class="composer-note">生成后先审核候选，再决定是否采用</span>
         <button class="send-button" type="button" data-action="generate" aria-label="提交生成" ${state.busy || !state.operation ? 'disabled' : ''} title="${state.operation ? escapeAttribute(operationActions[state.operation]) : '请先选择创作操作'}">${escapeHtml(state.operation ? operationActions[state.operation] : '生成候选稿')}</button>
+        <span class="composer-note">先生成候选稿，由你决定采用</span>
       </div>
+      ${operationSummaryHtml()}
     </section>`;
+}
+
+function contentPlannerHtml({ compact = false } = {}) {
+  if (state.operation !== 'CREATE') return '';
+  const note = compact
+    ? '会把创作要求发给审核模型，多调用一次，可能产生额外费用。提交前可确认。'
+    : '增加一次 Planner 调用，使用当前内容检查模型；将发送创作要求并可能产生额外费用。提交时会再次列出授权阶段。';
+  return `<label class="planner-option"><input id="useContentPlanner" type="checkbox" ${state.useContentPlanner ? 'checked' : ''} ${state.busy ? 'disabled' : ''}><span><strong>先整理创作思路（可选）</strong><small>${note}</small></span></label>`;
+}
+
+function caseExcerpt(story) {
+  return `<article class="screenplay-page">
+    <div class="screenplay-heading"><span>原创剧本节选</span><span>${escapeHtml(story.scene)}</span></div>
+    <h2 id="cinReaderTitle">${escapeHtml(story.title)}</h2>
+    <p>${escapeHtml(story.action)}</p>
+    <dl class="case-dialogue">${story.lines.map(([speaker, line]) => `<div><dt>${escapeHtml(speaker)}</dt><dd>${escapeHtml(line)}</dd></div>`).join('')}</dl>
+    <p>${escapeHtml(story.ending)}</p>
+  </article>
+  <div class="case-writing"><p><strong>这场戏怎么写</strong>${escapeHtml(story.craft)}</p>
+    <button class="case-use" type="button" data-action="use-story-case" data-case-source="${story.id}">带入写作台 <span aria-hidden="true">↗</span></button>
+  </div>`;
+}
+
+function openCaseReader(story) {
+  const layer = $('#modalLayer');
+  layer.innerHTML = `<section class="modal" role="dialog" aria-modal="true" aria-labelledby="cinReaderTitle">
+    <header class="modal-top cin-reader-top"><span>开戏 / 剧本试读</span><button type="button" class="modal-close" data-action="close-modal" aria-label="关闭剧本试读">×</button></header>
+    <div class="cin-reader-content">${caseExcerpt(story)}</div>
+  </section>`;
+  layer.hidden = false;
+}
+
+function focusHomeIdea() {
+  const input = $('#ideaInput');
+  if (!input) return;
+  $('#ideaDesk').scrollIntoView({ block: 'start' });
+  input.focus({ preventScroll: true });
+}
+
+function useStoryCase(story) {
+  const input = $('#ideaInput');
+  if (!input || state.busy || !story) return;
+  const excerpt = [story.scene, story.action, ...story.lines.map(([speaker, line]) => `${speaker}：“${line}”`), story.ending].join('\n');
+  const seed = `续写《${story.title}》的下一场。\n\n上一场\n${excerpt}\n\n续写方向\n${story.nextBeat}`;
+  if (!input.value.includes(seed)) {
+    input.value = input.value.trim() ? input.value + '\n\n' + seed : seed;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  $('#modalLayer').hidden = true;
+  requestAnimationFrame(() => {
+    focusHomeIdea();
+    input.setSelectionRange(input.value.length, input.value.length);
+  });
+  toast('上一场和续写方向已带入，可以继续修改');
+}
+
+function featureCopy(story) {
+  return `<p class="cin-feature-meta"><span class="cin-feature-kicker">本期主打</span><span class="cin-feature-genre">${story.genre}</span></p>
+    <h1 id="homeTitle">${escapeHtml(story.title)}</h1>
+    <p class="cin-feature-hook">${story.hook.map(line => `<span>${escapeHtml(line)}</span>`).join('')}</p>
+    <div class="cin-feature-actions">
+      <button class="cin-primary-action" type="button" data-read-case="${story.id}"><i class="cin-book-icon" aria-hidden="true"></i>试读第一场</button>
+      <button class="cin-text-action" type="button" data-action="use-story-case" data-case-source="${story.id}">从这场续写 <i class="cin-arrow-right" aria-hidden="true"></i></button>
+      ${BROWSER_LOCAL ? '<button class="cin-text-action production-home-entry" type="button" data-action="production-import">导入剧本做短剧 <i class="cin-arrow-right" aria-hidden="true"></i></button>' : ''}
+    </div>`;
+}
+
+function changeFeaturedCase(direction) {
+  const count = storyCases.length;
+  const position = (storyCases.indexOf(featuredCase) + direction + count) % count;
+  featuredCase = storyCases[position];
+  const still = $('.cin-feature-still');
+  still.src = '/web/cinema-' + featuredCase.film + '.webp';
+  still.alt = featuredCase.stillAlt;
+  still.dataset.film = featuredCase.film;
+  $('.cin-feature-copy').innerHTML = featureCopy(featuredCase);
+  $('.cin-reel-count b').textContent = String(position + 1).padStart(2, '0');
+  $('#cinFeatureStatus').textContent = `第${position + 1}部，共${count}部。《${featuredCase.title}》，${featuredCase.genre}。`;
+}
+
+function cinemaShowcase() {
+  const story = featuredCase;
+  return `<section class="cin-feature" aria-labelledby="homeTitle">
+    <img class="cin-feature-still" data-film="${story.film}" src="/web/cinema-${story.film}.webp" alt="${escapeAttribute(story.stillAlt)}" fetchpriority="high">
+    <div class="cin-page-width cin-feature-layout">
+      <div class="cin-feature-copy">${featureCopy(story)}</div>
+      <div class="cin-reel" role="group" aria-label="切换本期短剧">
+        <button type="button" data-action="previous-case" aria-label="上一部短剧"><i class="cin-chevron cin-left" aria-hidden="true"></i></button>
+        <span class="cin-reel-count" aria-hidden="true"><b>${String(storyCases.indexOf(story) + 1).padStart(2, '0')}</b> / ${String(storyCases.length).padStart(2, '0')}</span>
+        <button type="button" data-action="next-case" aria-label="下一部短剧"><i class="cin-chevron" aria-hidden="true"></i></button>
+      </div>
+      <span class="cin-sr-only" id="cinFeatureStatus" role="status"></span>
+    </div>
+  </section>
+  <section class="cin-shelf cin-page-width" id="goodCases" aria-labelledby="caseTitle">
+    <div class="cin-shelf-heading"><h2 id="caseTitle">短剧片单</h2><p>选一场，读完接着写。</p></div>
+    <div class="cin-films">${storyCases.map(item => `<button type="button" class="cin-film" data-read-case="${item.id}" aria-label="试读《${item.title}》">
+      <span class="cin-film-image"><img src="/web/${item.film === 'sign' ? 'printshop' : 'cinema-' + item.film}.webp" alt="" loading="lazy"></span>
+      <span class="cin-film-info"><span class="cin-film-genre">${item.genre}</span><strong class="cin-film-name">${item.title}</strong><span class="cin-film-line">“${escapeHtml(item.lines.at(-1)[1])}”</span></span>
+      <i class="cin-card-arrow cin-arrow-up" aria-hidden="true"></i>
+    </button>`).join('')}</div>
+  </section>`;
+}
+
+function manuscriptSummary() {
+  return `约 ${state.form.targetLength} 字 · ${state.form.person}${state.useContentPlanner ? ' · 构思 +1 次调用' : ''}`;
+}
+
+function ideaWordCount(text) {
+  return `已写 ${[...String(text ?? '').replace(/\s/gu, '')].length.toLocaleString('zh-CN')} 字`;
+}
+
+function manuscriptOptionsHtml() {
+  const length = String(state.form.targetLength);
+  const lengths = targetLengths.includes(length) ? targetLengths : [...targetLengths, length];
+  return `<details class="model-preferences manuscript-options"><summary><span>创作选项</span><small id="manuscriptSummary">${escapeHtml(manuscriptSummary())}</small><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></summary>
+    <div class="manuscript-fields"><div class="model-picker-grid">
+      <label class="task-model-picker"><span>目标篇幅</span><select id="manuscriptLength">${lengths.map(value => `<option value="${escapeAttribute(value)}" ${length === value ? 'selected' : ''}>约 ${escapeHtml(value)} 字</option>`).join('')}${BROWSER_LOCAL ? '<option value="custom">自定义篇幅…</option>' : ''}</select></label>
+      <label class="task-model-picker"><span>叙事人称</span><select id="manuscriptPerson">${narrativePersons.map(value => `<option ${state.form.person === value ? 'selected' : ''}>${value}</option>`).join('')}</select></label>
+    </div>${modelPickerFieldsHtml()}${contentPlannerHtml({ compact: true })}</div>
+  </details>`;
 }
 
 function renderEmpty() {
   state.view = 'empty';
   return `
-    <section class="empty-view">
-      <div class="empty-content">
-        <div class="empty-mark">D</div>
-        <h1>从一个身份，<br>一场冲突开始。</h1>
-        <p>生成完整短剧，或在建立正文后进行局部扩写、改写、续写和候选审核。</p>
-        <div class="idea-box">
-          <textarea id="ideaInput" placeholder="例如：今天体验的身份是一个20岁的富二代。父亲的公司突然破产……">${escapeHtml(state.form.instruction)}</textarea>
-          <div class="idea-config-row"><button class="subtle-chip" type="button" data-action="open-settings">约 ${escapeHtml(state.form.targetLength)} 字</button><button class="subtle-chip" type="button" data-action="open-settings">${escapeHtml(state.form.person)}</button></div>
-          <div class="idea-model-row">${modelSelectionHtml()}</div>
-          <div class="idea-submit-row"><span>正文先保存为候选，通过检查后由你决定是否采用。</span><button class="primary-button" type="button" data-action="generate" ${state.busy ? 'disabled' : ''}>生成候选稿</button></div>
+    <div class="story-home cinema-home">
+      ${cinemaShowcase()}
+      <section class="idea-desk" id="ideaDesk" aria-labelledby="ideaTitle">
+        <div class="cin-page-width manuscript-layout">
+          <header class="manuscript-intro"><h2 id="ideaTitle">写你的第一场戏</h2><a href="#goodCases">从片单找灵感 <i class="cin-arrow-up" aria-hidden="true"></i></a></header>
+          <div class="idea-box manuscript-paper">
+            <div class="manuscript-heading"><label class="idea-label" for="ideaInput">故事灵感</label><span class="manuscript-count" id="ideaCount">${ideaWordCount(state.form.instruction)}</span></div>
+            <textarea id="ideaInput" placeholder="末班车已经开走，站台广播却叫出了我的名字。">${escapeHtml(state.form.instruction)}</textarea>
+            <div class="idea-model-row">${manuscriptOptionsHtml()}</div>
+            <div class="idea-submit-row"><span>候选稿由你决定是否采用。${BROWSER_LOCAL ? '<br>模型调用由平台计费，提交前可确认。' : ''}</span><button class="primary-button" type="button" data-action="generate" ${state.busy ? 'disabled' : ''}>生成候选稿 <i class="cin-arrow-right" aria-hidden="true"></i></button></div>
+          </div>
+          ${BROWSER_LOCAL ? `<aside class="desk-guide manuscript-guide" aria-label="模型与作品设置">
+            <button class="case-use" type="button" data-action="open-settings">设置临时 Key <i class="cin-arrow-up" aria-hidden="true"></i></button>
+            <button class="case-use" type="button" data-action="kling-balance">查看我的可灵余额 <i class="cin-arrow-up" aria-hidden="true"></i></button>
+            <p>作品按账号独立保存在当前浏览器。</p>
+            <details><summary>备份与 Key 有效期</summary><p>登录后填写自己的模型 API Key。临时 Key 在本页保留 30 分钟，刷新或关闭后需重新填写。换设备前请到设置里导出作品备份。</p></details>
+          </aside>` : ''}
         </div>
-        <div class="sample-prompts" aria-label="示例创作方向">
-          <button class="sample-prompt" type="button" data-prompt="17岁刚登基的皇帝，第一天就必须在两种都不完美的选择中做决定。">17岁刚登基的皇帝</button>
-          <button class="sample-prompt" type="button" data-prompt="普通大学生突然能看见别人即将后悔的选择，但无法看见自己的。">能看见别人即将后悔的选择</button>
-          <button class="sample-prompt" type="button" data-prompt="从婚礼取消后的第二天开始，写亲友如何面对后果。">婚礼取消后的第二天</button>
-        </div>
-      </div>
-    </section>`;
+      </section>
+    </div>`;
 }
 
 function renderEditor() {
@@ -817,18 +1089,20 @@ function renderEditor() {
   state.view = state.lastError ? 'failure' : 'editor';
   const count = [...state.editorBody.replace(/\s/gu, '')].length;
   return `
-    <section class="view-shell">
+    <section class="view-shell editor-view">
       ${topDocumentBar('story', {
         status: state.lastError
           ? '<span class="status-badge danger">上次操作未完成</span>'
           : `<span data-editor-version-status class="status-badge ${state.dirty ? 'warning' : 'success'}">${state.dirty ? '修改尚未提交为正式版本' : state.currentVersion ? '已保存为正式版本' : '新作品'}</span>`
       })}
+      <div class="studio-layout"><div class="writing-pane">
       ${selectionBindingHtml()}
       <div class="editor-layout">
         <article class="document-canvas">
-          <div class="eyebrow">身份短剧 · 第 01 集 · 当前正文 ${escapeHtml(displayVersion(state.currentVersion))}</div>
+          <div class="eyebrow"><span class="document-type">短剧剧本</span><span>当前正文 ${escapeHtml(displayVersion(state.currentVersion))}</span></div>
           <input class="document-title" id="titleEditor" value="${escapeAttribute(state.editorTitle)}" aria-label="短剧标题" autocomplete="off">
           <div class="document-meta"><span id="characterCount">${count.toLocaleString('zh-CN')} 字</span><span class="divider"></span><span>${escapeHtml(state.form.person)}</span><span class="divider"></span><button class="text-button" type="button" data-action="save-version">${state.dirty || !state.currentVersion ? '保存版本' : '已保存'}</button>${state.currentVersion ? '<span class="divider"></span><button class="text-button" type="button" data-action="export-current">导出当前版本</button>' : ''}</div>
+          ${BROWSER_LOCAL && state.currentVersion ? '<button class="production-entry" type="button" data-action="production-open">用这版制作短剧 <span aria-hidden="true">↗</span></button>' : ''}
           <textarea class="story-editor" id="bodyEditor" spellcheck="false" placeholder="完整正文会出现在这里。你也可以先粘贴已有内容并保存为版本。">${escapeHtml(state.editorBody)}</textarea>
           <div class="raw-selection-toolbar" id="selectionToolbar" hidden>
             <span class="selection-toolbar-copy"><strong id="selectionCount">已选 0 字</strong><small id="selectionPreview"></small></span>
@@ -837,26 +1111,27 @@ function renderEditor() {
           </div>
         </article>
       </div>
+      </div>
       ${composerHtml()}
+      </div>
     </section>`;
 }
 
 function renderGenerating() {
   state.view = 'generating';
   const activeOperation = state.candidateTask?.operation || state.operation;
-  const order = ['plan', 'write', 'validate'];
-  const activeIndex = order.indexOf(state.progressStage);
   const labels = [
-    ['理解创作意图', 'plan'],
-    ['生成连续正文', 'write'],
-    ['独立内容检查', 'validate']
+    ...(state.candidateTask?.create_pipeline === 'content_intelligence_v0.1' ? [['整理创作思路', 'plan']] : []),
+    ['生成候选稿', 'write'],
+    ['检查候选内容', 'validate']
   ];
+  const activeIndex = labels.findIndex(([, stage]) => stage === state.progressStage);
   return `
     <section class="progress-view">
       <div class="progress-card">
         <div class="progress-orbit"><span>D</span></div>
         <h1>${state.progressStage === 'validate' ? '正在检查候选稿' : state.progressStage === 'plan' ? '正在理解创作意图' : `正在${operationLabels[activeOperation] || '执行创作任务'}`}</h1>
-        <p>当前正文和输入不会被覆盖。Writer 完成后先保存候选，再进行独立检查。</p>
+        <p>候选生成后会先保存，再检查内容。完成后由你决定采用。</p>
         <div class="progress-list">
           ${labels.map(([label, key], index) => {
             const done = index < activeIndex || (state.progressStage === 'write' && key === 'plan');
@@ -864,7 +1139,7 @@ function renderGenerating() {
             return `<div class="progress-step ${done ? 'done' : active ? 'active' : ''}"><span class="step-icon">${done ? '✓' : index + 1}</span><strong>${label}</strong><small>${done ? '已完成' : active ? '进行中' : '等待中'}</small></div>`;
           }).join('')}
         </div>
-        <p class="progress-safety">真实任务 · ${escapeHtml(operationLabels[activeOperation] || activeOperation || '操作待确认')} · ${escapeHtml(displayVersion(state.currentVersion))} 保持不变 · ${escapeHtml(mergeStrategyLabel(state.candidateTask?.merge_strategy || operationMergeStrategy(activeOperation, Boolean(state.selection))))}</p>
+        <p class="progress-safety">本次任务 · ${escapeHtml(operationLabels[activeOperation] || activeOperation || '操作待确认')} · 来源 ${escapeHtml(displayVersion(state.currentVersion))} · ${escapeHtml(mergeStrategyLabel(state.candidateTask?.merge_strategy || operationMergeStrategy(activeOperation, Boolean(state.selection))))}</p>
         <button class="secondary-button stop-generation-button" type="button" data-action="stop-generation" ${state.stopping ? 'disabled' : ''}>${state.stopping ? '正在停止…' : '停止生成'}</button>
         <p class="progress-stop-note">停止只结束本机等待；如果请求已经发出，远端是否完成和是否计费可能无法确认。</p>
       </div>
@@ -913,7 +1188,7 @@ function candidateStatus() {
   if (candidate.validation_status === 'pending') {
     const canValidate = Boolean(task?.id);
     return {
-      key: 'pending', view: 'candidate', banner: 'pending', badge: '正在检查', badgeClass: '',
+      key: 'pending', view: 'candidate', banner: 'pending', badge: '等待检查', badgeClass: '',
       title: '候选正文已经保存',
       detail: '独立内容检查尚未完成；检查完成前不能采用。',
       reason: recovery || '不能采用：候选仍在等待内容检查。', button: canValidate ? '继续检查' : '查看检查原因',
@@ -1004,11 +1279,11 @@ function renderCandidate() {
             <span class="status-badge ${status.badgeClass}">${escapeHtml(status.badge)}</span>
           </div>
           <div class="candidate-story">
-            <div class="eyebrow">身份短剧 · 第 01 集 · 候选审核 · ${escapeHtml(operationLabels[candidate.operation] || candidate.operation)}</div>
+            <div class="eyebrow">候选稿 · ${escapeHtml(operationLabels[candidate.operation] || candidate.operation)}</div>
             <h1>${escapeHtml(candidate.title)}</h1>
             ${candidate.segment_title ? `<p class="segment-title">本次段落标题：${escapeHtml(candidate.segment_title)}</p>` : ''}
             <div class="document-meta"><span>${[...candidate.content.replace(/\s/gu, '')].length.toLocaleString('zh-CN')} 字</span><span class="divider"></span><span>基于 ${escapeHtml(sourceLabel)}</span><span class="divider"></span><span>${escapeHtml(candidate.model_name || '模型未记录')}</span></div>
-            ${consumedInstruction ? `<details class="consumed-prompt"><summary>查看本次已消费的创作指令</summary><p>${escapeHtml(consumedInstruction)}</p><button class="text-button" type="button" data-action="reuse-candidate-instruction">明确复用此指令</button></details>` : ''}
+            ${consumedInstruction ? `<details class="consumed-prompt"><summary>查看本次创作要求</summary><p>${escapeHtml(consumedInstruction)}</p><button class="text-button" type="button" data-action="reuse-candidate-instruction">再次使用这段要求</button></details>` : ''}
             <div class="story-body">${storyHtml(candidate.content)}</div>
           </div>
         </article>
@@ -1136,7 +1411,7 @@ function renderCompare() {
         <div class="compare-selectors" aria-label="选择比较版本"><label for="compareBaseVersion">基准版本<select id="compareBaseVersion">${options(source.id, candidate.id)}</select></label><button type="button" class="secondary-button" data-action="swap-compare">交换方向</button><label for="compareTargetVersion">目标版本<select id="compareTargetVersion">${options(candidate.id, source.id)}</select></label></div>
         <div class="compare-head">
           <div><h1>${focusContinuation ? '查看新增续写' : '版本比较'}</h1><p>${focusContinuation ? '聚焦目标版本相对其来源新增的内容。' : '从基准版本到目标版本逐段对齐；选择和交换方向不会更改作品。'}</p>
-            <div class="diff-legend">${diff.continuation ? '<span><i class="legend-mark added"></i>新增续写：紫色“追加”标签</span>' : '<span><i class="legend-mark changed"></i>已修改：编号、标签与侧边标记</span>'}<span><i class="legend-mark unchanged"></i>前文保留：灰色标签</span></div>
+            <div class="diff-legend">${diff.continuation ? '<span><i class="legend-mark added"></i>新增续写：带“追加”标签</span>' : '<span><i class="legend-mark changed"></i>已修改：带编号与侧边标记</span>'}<span><i class="legend-mark unchanged"></i>前文保留</span></div>
           </div>
           <div class="compare-head-actions">
             ${diff.continuation ? `<div class="compare-mode-toggle" aria-label="续写比较范围"><button class="${focusContinuation ? 'active' : ''}" data-compare-mode="changes">仅看新增</button><button class="${!focusContinuation ? 'active' : ''}" data-compare-mode="full">完整双栏</button></div>` : ''}
@@ -1148,7 +1423,7 @@ function renderCompare() {
             <div class="continuation-retained"><strong>前文完整保留</strong><span>${splitParagraphs(source?.content || '').length} 段 · ${[...String(source?.content || '').replace(/\s/gu, '')].length.toLocaleString('zh-CN')} 字</span><small>PROGRAM_APPEND 已将来源正文原样保留；切换“完整双栏”可逐段复核。</small></div>
             <div class="continuation-added-list">${splitParagraphs(candidate.generated_segment || '').map((paragraph, index) => `<article class="continuation-added"><span>追加 ${index + 1}</span><p>${escapeHtml(paragraph)}</p></article>`).join('')}</div>
           </section>
-        ` : `<div class="compare-surface" data-mobile-side="${state.compareSide}">
+        ` : `<div class="compare-surface" data-mobile-side="${escapeAttribute(state.compareSide)}">
           <div class="compare-columns-head"><div class="original"><strong>基准 · ${displayVersion(source)} · ${versionKind(source)}</strong><span>${[...source.content.replace(/\s/gu, '')].length.toLocaleString('zh-CN')} 字</span></div><div class="candidate"><strong>目标 · ${displayVersion(candidate)} · ${versionKind(candidate)}</strong><span>${[...candidate.content.replace(/\s/gu, '')].length.toLocaleString('zh-CN')} 字</span></div></div>
           <div class="compare-body">
             ${rows.map((row) => {
@@ -1168,7 +1443,275 @@ function renderCompare() {
     </section>`;
 }
 
+function clearProductionMedia() {
+  if (productionMedia?.url) URL.revokeObjectURL(productionMedia.url);
+  productionMedia = null;
+}
+
+async function showKlingBalance() {
+  if(state.accountLocked){await window.DramaGoBrowser?.login?.();if(state.accountLocked)return;}
+  const freshEpoch=accountViewEpoch;
+  const layer=$('#modalLayer');
+  layer.hidden=false;layer.innerHTML=`<section class="modal" role="dialog" aria-modal="true" aria-labelledby="klingBalanceTitle"><div class="modal-top"><button type="button" class="modal-close" data-action="close-modal" aria-label="关闭弹窗">×</button><h2 id="klingBalanceTitle">我的可灵账户</h2></div><p data-private-balance role="status">正在查询余额…</p><button class="secondary-button" data-action="kling-balance" type="button" disabled>刷新余额</button></section>`;
+  const status=$('[data-private-balance]',layer);
+  try{
+    const a=await window.DramaGoBrowser.production('account',{});
+    if(freshEpoch!==accountViewEpoch||!status.isConnected)return;
+    const date=new Date(a.checkedAt||Date.now()),time=Number.isFinite(date.getTime())?' · '+date.toLocaleTimeString('zh-CN'):'';
+    status.textContent=a.connected?Number.isFinite(a.balance)?'当前余额 '+a.balance.toLocaleString('zh-CN')+' 灵感值'+time:'账号已连接，余额暂时未返回。':'当前账号尚未连接可灵。打开作品的短剧制作页可以查看连接方式。';
+    if(!a.connected&&!a.canConnect)status.textContent='当前环境暂未启用可灵连接。';
+  }catch{if(freshEpoch===accountViewEpoch&&status.isConnected)status.textContent='暂时无法读取当前账号余额，请稍后刷新。';}
+  finally{if(freshEpoch===accountViewEpoch&&status.isConnected)$('[data-action="kling-balance"]',layer).disabled=false;}
+}
+
+async function runProductionAction(button, callback) {
+  const epoch = accountViewEpoch;
+  if (button.disabled) return;
+  button.disabled = true;
+  try { await callback(); }
+  catch (error) { if (epoch === accountViewEpoch) toast(error.message || '制作操作未完成'); }
+  finally { if (button.isConnected) { button.disabled = false; setProductionControls(); } }
+}
+
+async function openProductionImport() {
+  if (state.accountLocked) {
+    await window.DramaGoBrowser.login();
+    if (state.accountLocked) return;
+  }
+  productionView = { import: true };
+  renderView('production');
+}
+
+async function createImportedProduction() {
+  const content = $('#productionText').value, title = $('#productionTitle').value.trim() || '导入剧本';
+  if (!content.trim() || content.length > 100000) throw new Error('请填写 1 至 10 万字的剧本。');
+  const session = productionView, epoch = accountViewEpoch;
+  const result = await api('/api/local/production/import', { method: 'POST', body: JSON.stringify({title,content}) });
+  if (productionView !== session || epoch !== accountViewEpoch) return;
+  await bootstrap(result.work_id);
+  if (epoch === accountViewEpoch && state.work?.id === result.work_id) await openProductionBoard();
+}
+
+async function readProductionFile(file) {
+  if (file.size>5*1024*1024) throw new Error('文件超过 5 MB。可粘贴需要制作的一集。');
+  const session=productionView;
+  let text;
+  if (/\.docx$/iu.test(file.name)) text=await readWordBody(file);
+  else if (/\.txt$/iu.test(file.name)) {
+    const bytes=await file.arrayBuffer();
+    const header=new Uint8Array(bytes,0,Math.min(2,bytes.byteLength));
+    const encoding=header[0]===255&&header[1]===254?'utf-16le':header[0]===254&&header[1]===255?'utf-16be':'utf-8';
+    try{text=new TextDecoder(encoding,{fatal:true}).decode(bytes);}
+    catch{throw new Error('无法读取 TXT 编码。请另存为 UTF-8 或直接粘贴正文。');}
+  } else throw new Error('请选择 TXT 或 .docx 文件。');
+  if (!text?.trim() || text.length>100000) throw new Error('文件正文须为 1 至 10 万字，扫描版 Word 可粘贴文字后继续。');
+  if (productionView!==session || !$('#productionText')) return;
+  $('#productionText').value=text;
+  if(!$('#productionTitle').value.trim())$('#productionTitle').value=file.name.replace(/\.(txt|docx)$/iu,'').slice(0,160);
+}
+
+// Read just the Word document part. Ignore external relationships, attachments
+// and macros, and bound actual inflated bytes independently of ZIP metadata.
+async function readWordBody(file) {
+  const data=await file.arrayBuffer(),bytes=new Uint8Array(data),zip=new DataView(data);
+  const error=()=>new Error('无法读取这个 Word 文件。请用 Word 另存为 .docx 或直接粘贴正文。');
+  const u16=offset=>zip.getUint16(offset,true),u32=offset=>zip.getUint32(offset,true);
+  let end=data.byteLength-22;
+  for(;end>=Math.max(0,data.byteLength-65557);end--){
+    if(u32(end)===0x06054b50 && end+22+u16(end+20)===data.byteLength)break;
+  }
+  if(end<Math.max(0,data.byteLength-65557) || u16(end+4)!==0 || u16(end+6)!==0)throw error();
+  const entries=u16(end+10),decoder=new TextDecoder(),limit=4*1024*1024;
+  let offset=u32(end+16);
+  for(let i=0;i<entries;i++){
+    if(offset+46>end || u32(offset)!==0x02014b50)throw error();
+    const length=u16(offset+28),next=offset+46+length+u16(offset+30)+u16(offset+32);
+    if(next>end)throw error();
+    if(decoder.decode(bytes.subarray(offset+46,offset+46+length))==='word/document.xml'){
+      const packed=u32(offset+20),expanded=u32(offset+24),local=u32(offset+42),method=u16(offset+10);
+      if(u16(offset+8)&1 || expanded>limit || local+30>offset || u32(local)!==0x04034b50)throw error();
+      const start=local+30+u16(local+26)+u16(local+28);
+      if(start+packed>offset || (method!==0&&method!==8))throw error();
+      let stream=file.slice(start,start+packed).stream();
+      if(method===8)stream=stream.pipeThrough(new DecompressionStream('deflate-raw'));
+      const reader=stream.getReader(),chunks=[];let total=0;
+      for(;;){const part=await reader.read();if(part.done)break;total+=part.value.length;
+        if(total>limit || total>expanded){await reader.cancel();throw error();}chunks.push(part.value);}
+      if(total!==expanded)throw error();
+      const xml=await new Blob(chunks).text();
+      if(/<!DOCTYPE/iu.test(xml))throw error();
+      const doc=new DOMParser().parseFromString(xml,'application/xml');
+      if(doc.getElementsByTagName('parsererror').length || doc.documentElement?.localName!=='document')throw error();
+      const ns=doc.documentElement.namespaceURI, body=doc.getElementsByTagNameNS(ns,'body')[0];
+      if(!body)throw error();
+      return Array.from(body.getElementsByTagNameNS(ns,'p'),p=>Array.from(p.getElementsByTagNameNS(ns,'*'),r=>
+        r.localName==='t'?r.textContent:r.localName==='tab'?'\t':['br','cr'].includes(r.localName)?'\n':'').join('')).join('\n');
+    }
+    offset=next;
+  }
+  throw error();
+}
+
+async function openProductionBoard(versionId = state.currentVersion?.id) {
+  captureEditorValues();
+  if (editorHasChanges()) throw new Error('请先保存正文，确保分镜对应你眼前这一版。');
+  const source = state.versions.find(v=>v.id===versionId && v.status==='adopted'), workId = state.work?.id, epoch = accountViewEpoch;
+  if (!source || !workId) return;
+  const result = await api('/api/local/production/board?'+new URLSearchParams({work_id:workId,version_id:source.id}));
+  if (epoch !== accountViewEpoch || state.work?.id !== workId) return;
+  productionView?.online?.dispose();clearProductionMedia();
+  productionView = {workId,version:source,originals:result.originals,board:result.board,shots:[...result.board.shots]};
+  renderView('production');
+}
+
+async function attachProductionOnline(p) {
+  const host=$('#productionOnline');
+  if (!p?.board || !host) return;
+  try {
+    const {createProductionDesk}=await import('/browser-local/production-ui.mjs');
+    if(productionView!==p || !host.isConnected)return;
+    p.online??=createProductionDesk({project:p, transport:window.DramaGoBrowser?.production,
+      isCurrent:()=>productionView===p, isChanged:productionChanged, escape:escapeHtml,
+      selectedJob:new URL(location.href).searchParams.get('production_job'),
+      rememberJob:jobId=>{
+        if(productionView!==p)return;
+        const url=new URL(location.href);url.searchParams.set('production_version',p.version.id);
+        if(jobId)url.searchParams.set('production_job',jobId);else url.searchParams.delete('production_job');
+        history.replaceState({},'',url);
+      }});
+    p.online.mount(host);
+  } catch {
+    if(host.isConnected)host.textContent='在线制作组件暂时无法加载。请刷新页面，已保存的分镜可继续使用。';
+  }
+}
+
+function renderProductionView() {
+  state.view = 'production';
+  const p = productionView;
+  const back = '<button class="text-button production-back" type="button" data-action="show-editor">← 返回写作台</button>';
+  if (p.import) return `<section class="view-shell production-page">${back}<header><h1>导入剧本</h1><p>原稿会保存为一部新作品。分镜可以单独修改。</p></header>
+    <div class="production-paper"><label>作品名称<input id="productionTitle" maxlength="160" placeholder="给这部短剧起个名字"></label>
+    <label>上传文件<input id="productionDocument" type="file" accept=".txt,.docx"></label><small>支持 TXT 和 Word（.docx），文件最大 5 MB，正文最多 10 万字。</small>
+    <label>剧本正文<textarea id="productionText" rows="10" maxlength="100000" placeholder="也可以把剧本直接粘贴到这里"></textarea></label>
+    <button class="primary-button" type="button" data-action="production-create">保存原稿并整理分镜</button></div></section>`;
+  const board = p.board;
+  const shots = p.shots.map((shot,i)=>`<article class="production-shot"><h3>镜头 ${String(i+1).padStart(2,'0')}</h3>
+    <div><label><span>画面、人物与台词</span><textarea rows="3" data-production-shot="${i}">${escapeHtml(shot)}</textarea></label>
+    <details><summary>对照原文</summary><p>${escapeHtml(p.originals[i])}</p></details></div></article>`).join('');
+  const versions=state.versions.filter(v=>v.status==='adopted');
+  const versionPicker=versions.length<2?'':`<label>选择正式稿 <select id="productionVersion">${versions.map(v=>`<option value="${escapeAttribute(v.id)}" ${v.id===p.version.id?'selected':''}>${escapeHtml(displayVersion(v))}</option>`).join('')}</select></label>`;
+  return `<section class="view-shell production-page">${back}<header><p>${escapeHtml(displayVersion(p.version))} · 短剧制作</p><h1>${escapeHtml(p.version.title)}</h1>${versionPicker}<a class="production-cost-link" href="#productionOnline">查看可灵余额与制作费用 ↓</a></header>
+    <div class="production-paper"><header class="production-stage"><h2>确认分镜</h2><span id="productionBoardStatus">${board.approved?'已确认':'待确认'}</span></header>
+    <p>核对剧本里的场景、动作和台词，可在每一镜修改制作描述。</p>${shots}
+    <div class="production-actions"><button class="primary-button" type="button" data-action="production-approve" ${board.approved?'disabled':''}>确认分镜</button>
+    <button class="secondary-button" type="button" data-action="production-save">保存草稿</button>
+    <button class="text-button" type="button" data-action="production-export" ${board.approved?'':'disabled'}>下载制作单</button></div>
+    ${board.approved?`<details class="production-task-export"><summary>导出即梦样片任务</summary>
+      <label>试做镜头<select id="productionTaskShot">${p.shots.map((_,i)=>`<option value="${i}">镜头 ${i+1}</option>`).join('')}</select></label>
+      <label>样片时长（秒）<input id="productionTaskDuration" type="number" min="4" max="15" step="1" value="5"></label>
+      <label>角色参考图（可选，最多 9 张）<input id="productionTaskRefs" type="file" multiple accept=".jpg,.jpeg,.png"></label>
+      <small>任务文件只记录参考图名称。使用本机生成工具时，把原图与任务文件放在同一文件夹。</small>
+      <div class="production-actions"><button class="secondary-button" type="button" data-action="production-task">下载样片任务</button></div></details>`:''}</div>
+    <div id="productionOnline" class="production-paper" aria-label="可灵在线制作">正在读取可灵制作设置…</div>
+    <div class="production-paper"><header class="production-stage"><h2>审看本机样片</h2><span id="productionSampleStatus">${board.sample?'已确认':board.approved?'待导入样片':'等待分镜确认'}</span></header>
+    <p>在本机打开已有样片，检查人物、声音和画风。本页只保存审核记录。</p>
+    ${board.sample?`<p>已确认文件：${escapeHtml(board.sample.name)}（${board.sample.seconds.toFixed(1)} 秒）</p>`:''}
+    <label>选择本机样片<input id="productionSample" type="file" accept="video/mp4,video/webm,video/quicktime" ${board.approved?'':'disabled'}></label>
+    <small>最大 64 MB。播放并核对后可确认。</small><video id="productionPlayer" controls playsinline hidden></video>
+    <button class="secondary-button" type="button" data-action="production-sample" disabled>确认这段样片</button></div></section>`;
+}
+
+function productionChanged() {
+  const p = productionView;
+  return Boolean(p?.board && p.shots.some((shot,i)=>shot!==p.board.shots[i]));
+}
+
+function discardProductionChanges() {
+  return !productionChanged() || window.confirm('分镜还有未保存的改动，放弃这些改动并离开？');
+}
+
+window.addEventListener('beforeunload',event=>{
+  if (productionChanged()) { event.preventDefault(); event.returnValue=''; }
+});
+
+function setProductionControls() {
+  if (state.view!=='production' || !productionView?.board || !$('#productionBoardStatus')) return;
+  const changed=productionChanged(), approved=productionView.board.approved && !changed;
+  $('#productionBoardStatus').textContent = changed?'有未保存修改':approved?'已确认':'待确认';
+  $('#productionSampleStatus').textContent = !approved?'等待分镜确认':productionView.board.sample?'已确认':productionMedia?.reviewed?'待确认':'待审看';
+  $('[data-action="production-approve"]').disabled=approved;
+  $('[data-action="production-export"]').disabled=!approved;
+  const task=$('[data-action="production-task"]');if(task)task.disabled=!approved;
+  $('#productionSample').disabled=!approved;
+  $('[data-action="production-sample"]').disabled=!approved || !productionMedia?.reviewed;
+  productionView.online?.updateApproval();
+}
+
+async function saveProductionBoard(kind) {
+  const p=productionView, approved=kind!=='draft', sample=kind==='sample'?productionMedia?.info:null;
+  if (kind==='sample' && (!productionMedia?.reviewed || !sample || productionChanged() || !p.board.approved)) return;
+  if (kind==='draft' && p.board.revision && !productionChanged()) return toast('分镜已保存');
+  const data={work_id:p.workId,version_id:p.version.id,revision:p.board.revision,shots:[...p.shots],approved,sample};
+  const result=await api('/api/local/production/board',{method:'POST',body:JSON.stringify(data)});
+  if (productionView!==p) return;
+  p.board=result.board;
+  clearProductionMedia();renderView('production');setProductionControls();
+  toast(kind==='sample'?'样片审核记录已保存':approved?'分镜已确认，可下载制作单':'分镜草稿已保存');
+}
+
+async function attachProductionSample(file) {
+  if (!productionView?.board?.approved || productionChanged()) return;
+  if (!/\.(mp4|m4v|mov|webm)$/iu.test(file.name) || file.size>64*1024*1024 || !file.size) throw new Error('请选择 64 MB 以内的 MP4、MOV 或 WebM 视频。');
+  const p=productionView;
+  clearProductionMedia();
+  const player=$('#productionPlayer'), url=URL.createObjectURL(file);
+  const media={url,reviewed:false,info:null};productionMedia=media;setProductionControls();
+  player.hidden=false;player.src=url;
+  const viewed=()=>{if(productionMedia===media && media.info && player.currentTime>0){media.reviewed=true;setProductionControls();}};
+  player.ontimeupdate=viewed;
+  player.onerror=()=>{if(productionMedia===media){clearProductionMedia();player.hidden=true;setProductionControls();toast('浏览器无法播放这段视频，请使用 MP4 或 WebM。');}};
+  const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer())),n=>n.toString(16).padStart(2,'0')).join('');
+  if (productionView!==p || productionMedia!==media) return;
+  const ready=()=>{
+    if(productionMedia!==media || !Number.isFinite(player.duration) || player.duration<=0 || !player.videoWidth)return;
+    media.info={name:file.name.slice(0,255),seconds:player.duration,digest};viewed();
+  };
+  player.onloadeddata=ready;ready();
+}
+
+function exportProductionBoard() {
+  const p=productionView;
+  if (!p.board.approved || productionChanged()) return;
+  const document={schema:'dramago-production-board-v1',id:p.workId,title:p.version.title,source_version_id:p.version.id,
+    source_hash:p.version.content_hash,source_text:p.version.content,revision:p.board.revision,approved:p.board.approved,sample:p.board.sample,
+    shots:p.shots.map((visual,i)=>({id:'H'+String(i+1).padStart(2,'0'),source:p.originals[i],visual}))};
+  downloadBlob(new Blob([JSON.stringify(document,null,2)],{type:'application/json'}),'短剧制作单-'+p.version.title.replace(/[\\/:*?"<>|]/gu,'_')+'.json');
+}
+
+function exportProductionTask() {
+  const p=productionView;
+  if(!p.board.approved || productionChanged())return;
+  const index=Number($('#productionTaskShot').value),duration=$('#productionTaskDuration').valueAsNumber;
+  if(!Number.isInteger(duration)||duration<4||duration>15)throw new Error('样片时长需为 4 至 15 秒的整数。');
+  const images=Array.from($('#productionTaskRefs').files,f=>f.name);
+  if(images.length>9||images.some(name=>!/^([^\\/]+)\.(png|jpe?g)$/iu.test(name))||new Set(images).size!==images.length)
+    throw new Error('最多选择 9 张文件名互不相同的 PNG 或 JPEG 参考图。');
+  const shot='H'+String(index+1).padStart(2,'0'),id=p.version.id+'-'+shot+'-r'+p.board.revision;
+  const prompt='根据以下确认的镜头，生成竖屏有声短剧片段。按原稿区分说话人，保留台词，人物与场景保持连续。\n'+p.shots[index];
+  if(prompt.length>8192)throw new Error('这一镜的文字太长。请缩短分镜描述并再次确认。');
+  const task={id,prompt,duration,images};
+  downloadBlob(new Blob([JSON.stringify(task,null,2)],{type:'application/json'}),id+'.json');
+}
+
 function renderView(view = state.view) {
+  if(view!=='production'){
+    productionView?.online?.dispose();
+    if(productionView && view!=='loading'){
+      const url=new URL(location.href);url.searchParams.delete('production_version');url.searchParams.delete('production_job');
+      history.replaceState({},'',url);
+    }
+    clearProductionMedia();productionView=null;
+  }
   clearTimeout(state.taskPollTimer);
   closeOverlay({ all: true });
   const root = $('#viewRoot');
@@ -1178,12 +1721,17 @@ function renderView(view = state.view) {
   else if (view === 'candidate') html = renderCandidate();
   else if (view === 'compare') html = renderCompare();
   else if (view === 'overview') html = renderOverview();
+  else if (view === 'production' && productionView) html = renderProductionView();
   else if (view === 'loading') html = '<div class="loading-view">正在读取作品与版本…</div>';
   else html = renderEditor();
   root.innerHTML = html;
+  if(view==='production'&&productionView?.board)void attachProductionOnline(productionView);
   document.body.dataset.view = state.view;
   updateHeader();
-  window.scrollTo({ top: 0, behavior: 'instant' });
+  const destination = view === 'empty' && initialHomeAnchor ? root.querySelector(initialHomeAnchor) : null;
+  if (view !== 'loading') initialHomeAnchor = null;
+  if (destination) destination.scrollIntoView({ block: 'start', behavior: 'instant' });
+  else window.scrollTo({ top: 0, behavior: 'instant' });
   requestAnimationFrame(resizeEditor);
 }
 
@@ -1253,7 +1801,9 @@ function positionSelectionToolbar(editor, toolbar, start, end) {
   const viewportHeight = window.visualViewport?.height || window.innerHeight;
   const viewportOffsetTop = window.visualViewport?.offsetTop || 0;
   const readingTop = Math.max(viewportOffsetTop, $('.document-header')?.getBoundingClientRect().bottom || 0);
-  const readingBottom = Math.min(viewportOffsetTop + viewportHeight, $('.composer, .composer-collapsed')?.getBoundingClientRect().top || Infinity);
+  const composerRect = $('.composer, .composer-collapsed')?.getBoundingClientRect();
+  const composerOverlapsEditor = composerRect && composerRect.left < rect.right && composerRect.right > rect.left;
+  const readingBottom = Math.min(viewportOffsetTop + viewportHeight, composerOverlapsEditor ? composerRect.top : Infinity);
   const visibleLines = lines.filter((line) => line.bottom > Math.max(readingTop, rect.top) && line.top < Math.min(readingBottom, rect.bottom));
   if (!visibleLines.length) { toolbar.hidden = true; return; }
   toolbar.hidden = false;
@@ -1357,7 +1907,9 @@ function loadVersionIntoEditor(version) {
 
 function saveCurrent(options = {}) {
   if (saveCurrentPromise) return saveCurrentPromise;
+  const epoch = accountViewEpoch;
   saveCurrentPromise = saveCurrentOnce(options).finally(() => {
+    if (epoch !== accountViewEpoch) return;
     saveCurrentPromise = null;
     state.savingVersion = false;
     updateHeader();
@@ -1366,6 +1918,7 @@ function saveCurrent(options = {}) {
 }
 
 async function saveCurrentOnce({ quiet = false } = {}) {
+  const epoch = accountViewEpoch;
   captureEditorValues();
   if (!state.editorBody.trim()) {
     if (!quiet) toast('请先输入或粘贴正文');
@@ -1406,6 +1959,7 @@ async function saveCurrentOnce({ quiet = false } = {}) {
     renderView('editor');
     return payload.version;
   } catch (error) {
+    if (epoch !== accountViewEpoch) return null;
     if (submitted.workId && state.work?.id !== submitted.workId) return null;
     captureEditorValues();
     state.lastError = error;
@@ -1518,6 +2072,7 @@ function setCandidateFromPayload(payload, meta = {}) {
 }
 
 async function runValidation(taskId, { stale = false, confirmUnknownOutcome = false } = {}) {
+  const epoch = accountViewEpoch;
   state.progressStage = 'validate';
   renderView('generating');
   try {
@@ -1528,11 +2083,13 @@ async function runValidation(taskId, { stale = false, confirmUnknownOutcome = fa
     state.lastError = null;
     state.form.instruction = '';
     await consumePersistentDraft();
+    if (epoch !== accountViewEpoch) return null;
     persistDraft({ remote: false });
     renderView('candidate');
     toast(validated.task.validation_status === 'blocked' ? '候选已保存，内容检查存在阻断项' : '候选已完成检查');
     return validated;
   } catch (error) {
+    if (epoch !== accountViewEpoch) return null;
     const savedCandidate = error.payload?.candidate || state.candidate;
     if (savedCandidate) {
       state.candidate = savedCandidate;
@@ -1553,6 +2110,7 @@ async function runValidation(taskId, { stale = false, confirmUnknownOutcome = fa
 }
 
 async function generate({ confirmFullReplacement = false } = {}) {
+  const epoch = accountViewEpoch;
   if (state.busy) return;
   captureEditorValues();
   if (!isAuthoringOperation(state.operation)) {
@@ -1571,6 +2129,11 @@ async function generate({ confirmFullReplacement = false } = {}) {
     toast('请先填写本次创作要求');
     return;
   }
+  if (BROWSER_LOCAL && (!availableWriterModels().some(item => item.providerId === state.modelSelection?.writer_provider_id && item.modelId === state.modelSelection?.writer_model_id)
+    || !availableValidatorModels().some(item => item.providerId === state.modelSelection?.validator_provider_id && item.modelId === state.modelSelection?.validator_model_id))) {
+    toast('模型配置已变化，请明确选择本次写作与审核模型后再提交');
+    return;
+  }
   if (state.currentVersion && state.operation === 'CREATE' && !confirmFullReplacement) {
     openFullReplacementConfirmModal();
     return;
@@ -1578,6 +2141,7 @@ async function generate({ confirmFullReplacement = false } = {}) {
   let sourceVersion = state.currentVersion;
   if (state.editorBody.trim() && (state.operation !== 'CREATE' || state.dirty)) {
     sourceVersion = await ensureSaved();
+    if (epoch !== accountViewEpoch) return;
     if (!sourceVersion) return;
   }
   if (state.operation !== 'CREATE' && !sourceVersion) {
@@ -1601,11 +2165,14 @@ async function generate({ confirmFullReplacement = false } = {}) {
 
   state.busy = true;
   state.lastError = null;
-  state.progressStage = 'write';
+  const usePlanner = state.operation === 'CREATE' && state.useContentPlanner;
+  state.useContentPlanner = false;
+  state.progressStage = usePlanner ? 'plan' : 'write';
   const brief = buildBrief(sourceVersion);
   const modelSelection = normalizeModelSelection(state.modelSelection);
   const expectedContract = expectedTaskContract(brief, sourceVersion, modelSelection);
   const sourceHash = sourceVersion ? await hashDocument(sourceVersion.title, sourceVersion.content) : null;
+  if (epoch !== accountViewEpoch) return;
   const requestSnapshot = {
     revision: state.editorRevision,
     sourceVersionId: sourceVersion?.id ?? null,
@@ -1632,12 +2199,14 @@ async function generate({ confirmFullReplacement = false } = {}) {
         brief,
         source_hash: sourceHash,
         confirm_full_replacement: confirmFullReplacement,
+        create_pipeline: usePlanner ? 'content_intelligence_v0.1' : 'direct',
         ...(modelSelection ? { model_selection: modelSelection } : {})
       })
     });
     state.work = { ...(state.work || {}), id: created.work_id, title: state.editorTitle };
     rememberWork(state.work);
     await persistLocalAuthoringOperation();
+    if (epoch !== accountViewEpoch) return;
     state.candidateTask = created.task;
     state.candidate = null;
     state.candidateMeta = { stale: false, canApply: false, historical: false };
@@ -1692,9 +2261,13 @@ async function generate({ confirmFullReplacement = false } = {}) {
     // Validator failure must never leave it looking like an unsent draft.
     state.form.instruction = '';
     await consumePersistentDraft();
+    if (epoch !== accountViewEpoch) return;
     persistDraft({ remote: false });
     await runValidation(taskId, { stale });
   } catch (error) {
+    if (epoch !== accountViewEpoch) return;
+    const failedTask = error.payload?.task || error.payload?.latest_task;
+    if (failedTask?.id === state.candidateTask?.id) state.candidateTask = failedTask;
     recordRoutingEvent('operation_failed', {
       task_id: state.candidateTask?.id || null,
       client_operation: requestSnapshot.operation,
@@ -1716,6 +2289,7 @@ async function generate({ confirmFullReplacement = false } = {}) {
     else renderView(state.editorBody.trim() ? 'editor' : 'empty');
     toast(error.message);
   } finally {
+    if (epoch !== accountViewEpoch) return;
     state.busy = false;
     updateHeader();
     syncBusyControls();
@@ -1836,6 +2410,7 @@ function openCandidateRevalidationModal() {
 }
 
 async function revalidateCandidate() {
+  const epoch = accountViewEpoch;
   if (!state.candidate || state.busy || state.candidateMeta.stale) return;
   const selectionValue = $('#revalidationValidatorSelection')?.value || '';
   const [validatorProviderId, validatorModelId] = selectionValue.split('|');
@@ -1884,6 +2459,7 @@ async function revalidateCandidate() {
       ? '重新检查已完成；请阅读全文后决定是否采用'
       : '重新检查仍发现阻断项，候选和旧记录均已保留');
   } catch (error) {
+    if (epoch !== accountViewEpoch) return;
     if (error.payload?.candidate) {
       state.candidate = error.payload.candidate;
       upsertVersion(error.payload.candidate);
@@ -1907,12 +2483,14 @@ async function revalidateCandidate() {
     renderView('candidate');
     toast(error.message);
   } finally {
+    if (epoch !== accountViewEpoch) return;
     state.busy = false;
     syncBusyControls();
   }
 }
 
 async function adoptCandidate() {
+  const epoch = accountViewEpoch;
   const status = candidateStatus();
   if (!state.candidate || !status.canAdopt || state.busy) return;
   state.busy = true;
@@ -1935,6 +2513,7 @@ async function adoptCandidate() {
     renderView('candidate');
     toast('服务端已确认采用，新版本成为当前正文');
   } catch (error) {
+    if (epoch !== accountViewEpoch) return;
     if (error.code === 'SOURCE_VERSION_CONFLICT') {
       state.candidateMeta.stale = true;
       state.lastError = null;
@@ -1946,12 +2525,14 @@ async function adoptCandidate() {
     }
     toast(error.message);
   } finally {
+    if (epoch !== accountViewEpoch) return;
     state.busy = false;
     syncBusyControls();
   }
 }
 
 async function candidateForVersion(version, { historical = true } = {}) {
+  const epoch = accountViewEpoch;
   state.candidate = version;
   const latestTask = version.id === state.candidateTask?.result_version_id ? state.candidateTask : null;
   state.candidateTask = latestTask;
@@ -1984,6 +2565,7 @@ async function candidateForVersion(version, { historical = true } = {}) {
       state.candidateRecoveryGuidance = '暂时无法读取候选的服务端安全状态；请检查本地服务并刷新。正文仍可只读查看或导出。';
     }
   }
+  if (epoch !== accountViewEpoch) return;
   state.candidateMeta = {
     stale: Boolean(latestTask?.source_is_current === false
       || (version.status === 'candidate' && (version.parent_version_id || null) !== (state.currentVersion?.id || null))),
@@ -2007,6 +2589,15 @@ function openOverlay(content, { nested = false } = {}) {
   sheet.hidden = false;
 }
 
+function closeWorkbenchModal({ clear = false } = {}) {
+  const layer = $('#modalLayer');
+  // Authentication and browser consent dialogs own their close/focus lifecycle.
+  // A private-account bootstrap may finish while one of these dialogs is open.
+  if (!layer.hidden && layer.querySelector('[role="dialog"][data-focus-managed="true"]')) return;
+  layer.hidden = true;
+  if (clear) layer.innerHTML = '';
+}
+
 function closeOverlay({ all = false } = {}) {
   if (!all && state.overlayStack.length) {
     const previous = state.overlayStack.pop();
@@ -2024,7 +2615,7 @@ function closeOverlay({ all = false } = {}) {
   state.overlayStack = [];
   $('#scrim').hidden = true;
   $('#sideSheet').hidden = true;
-  $('#modalLayer').hidden = true;
+  closeWorkbenchModal();
 }
 
 function openRelationshipPerson(personId) {
@@ -2163,6 +2754,7 @@ function openChecks() {
 }
 
 function openHistory() {
+  const storageLabel = BROWSER_LOCAL ? '当前浏览器' : state.localRuntime ? '这台电脑' : '服务器';
   const rows = state.versions.map((version) => {
     const current = version.id === state.currentVersion?.id;
     const parent = version.parent_version_id
@@ -2173,18 +2765,35 @@ function openHistory() {
   }).join('');
   const workSource = state.localRuntime ? state.localWorks : recentWorks();
   const works = workSource.filter((item) => item.id !== state.work?.id).map((work) =>
-    `<button class="version-row" type="button" data-work-id="${escapeAttribute(work.id)}"><span class="version-node">剧</span><span><strong>${escapeHtml(work.title)}</strong><p>${state.localRuntime ? '保存在本机 SQLite' : '保存在此浏览器的作品入口'}</p></span><em>打开</em></button>`).join('');
+    `<button class="version-row" type="button" data-work-id="${escapeAttribute(work.id)}"><span class="version-node">剧</span><span><strong>${escapeHtml(work.title)}</strong><p>保存在${storageLabel}</p></span><em>打开</em></button>`).join('');
   openOverlay(`
-    <header class="sheet-header"><div><h2>版本与作品</h2><p>${state.localRuntime ? '作品和历史版本保存在本机 SQLite' : '当前作品的版本由服务端保存；作品入口保存在本机'}</p></div><button class="close-button" type="button" data-action="close-overlay" aria-label="关闭">×</button></header>
+    <header class="sheet-header"><div><h2>版本与作品</h2><p>作品和历史版本保存在${storageLabel}</p></div><button class="close-button" type="button" data-action="close-overlay" aria-label="关闭">×</button></header>
     <div class="sheet-body">
       <div class="history-view-notice"><strong>默认只读查看</strong><span>打开历史不会进入整篇改写，也不会改变当前创作操作。候选进入审核；已采用版本进入只读阅读。</span></div>
-      <div class="version-timeline">${rows || '<p class="muted">当前作品还没有版本。</p>'}</div>
+      <div class="version-timeline">${rows || '<div class="workflow-empty"><strong>还没有保存版本</strong><p>写下正文并保存后，可以在这里查看每次修改。</p></div>'}</div>
       ${works ? `<section class="check-group"><div class="check-group-title"><span>最近作品</span><span>本机</span></div><div class="version-timeline">${works}</div></section>` : ''}
-      <div class="check-caveat">候选不会因打开历史记录而变成当前正文；采用仍需通过内容检查、Hash 与服务端 CAS。若要从历史版本继续创作，必须明确恢复为新版本，并在提交前再次确认操作和修改范围。</div>
+      <div class="check-caveat">选择版本可以查看内容与检查记录。从历史版本继续创作时，会先确认并恢复为新版本；现有正文和历史记录都会保留。</div>
     </div>`);
 }
 
 function openSettings() {
+  if (BROWSER_LOCAL) return window.DramaGoBrowser.openSettings({
+    form: state.form,
+    onSave(form) {
+      Object.assign(state.form, form);
+      persistDraft();
+      const length = $('#manuscriptLength');
+      if (length) {
+        if (![...length.options].some(option => option.value === form.targetLength)) {
+          length.add(new Option(`约 ${form.targetLength} 字`, form.targetLength), length.lastElementChild);
+        }
+        length.value = form.targetLength;
+        $('#manuscriptPerson').value = form.person;
+        $('#manuscriptSummary').textContent = manuscriptSummary();
+      }
+    },
+    flush: flushPersistentDraft
+  });
   const local = state.localRuntime;
   const provider = local?.provider || {};
   const providerChoices = provider.providers || [];
@@ -2245,8 +2854,8 @@ function openSettings() {
       <div class="check-group-title"><span>本篇创作</span><span>随任务发送</span></div>
       <div class="settings-field"><label for="contextSetting">背景、人物与已有素材</label><textarea id="contextSetting" rows="6">${escapeHtml(state.form.context)}</textarea></div>
       <div class="settings-field"><label for="preserveSetting">必须保留（每行一项）</label><textarea id="preserveSetting" rows="4">${escapeHtml(state.form.preserve)}</textarea></div>
-      <div class="settings-field"><label for="lengthSetting">整篇 / 续写新增的目标篇幅</label><select id="lengthSetting">${['1200','2000','3000','5000'].map((value) => `<option value="${value}" ${state.form.targetLength === value ? 'selected' : ''}>约 ${value} 字</option>`).join('')}</select><small>局部改写按选区长度参考，扩写默认参考选区的两倍；不是字数硬限制。当前：${escapeHtml(creativeLengthLabel())}。</small></div>
-      <div class="settings-field"><label for="personSetting">叙述人称</label><select id="personSetting">${['第一人称','第二人称','第三人称'].map((value) => `<option ${state.form.person === value ? 'selected' : ''}>${value}</option>`).join('')}</select></div>
+      <div class="settings-field"><label for="lengthSetting">整篇 / 续写新增的目标篇幅</label><select id="lengthSetting">${targetLengths.map((value) => `<option value="${value}" ${state.form.targetLength === value ? 'selected' : ''}>约 ${value} 字</option>`).join('')}</select><small>局部改写按选区长度参考，扩写默认参考选区的两倍；不是字数硬限制。当前：${escapeHtml(creativeLengthLabel())}。</small></div>
+      <div class="settings-field"><label for="personSetting">叙述人称</label><select id="personSetting">${narrativePersons.map((value) => `<option ${state.form.person === value ? 'selected' : ''}>${value}</option>`).join('')}</select></div>
       <div class="settings-field"><label for="toneSetting">内容气质</label><input id="toneSetting" value="${escapeAttribute(state.form.tone)}"></div>
       <label class="settings-check"><input id="seriesOpeningSetting" type="checkbox" ${state.form.seriesOpening ? 'checked' : ''}><span>使用“今天体验的身份是……”系列开场</span></label>
       <button class="primary-button" type="button" data-action="save-settings">保存设置</button>
@@ -2279,8 +2888,8 @@ function openUnknownOutcomeModal(stage = state.candidateTask?.unknown_stage || '
   layer.innerHTML = `
     <section class="modal" role="dialog" aria-modal="true" aria-labelledby="unknownOutcomeTitle">
       <div class="modal-top"><div class="modal-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v5m0 3h.01M10.2 4.5 3 17a2 2 0 0 0 1.7 3h14.6a2 2 0 0 0 1.7-3L13.8 4.5a2 2 0 0 0-3.6 0Z"/></svg></div><h2 id="unknownOutcomeTitle">${outcomeUnknown ? '上次 AI 请求结果未知' : '确认重新开始任务'}</h2><p>${outcomeUnknown ? '上次 AI 请求可能已经发送并产生费用，但本地未收到最终结果。系统没有自动重发。' : '上次任务已经停止。系统不会自动继续，只有你确认后才会发起新的请求。'}</p></div>
-      <div class="modal-note">${isValidator ? '重新检查会复用已保存的原候选，只重新调用 Validator。' : '重新生成会建立一个可追踪的新任务，不会覆盖当前正文或已保存候选。'}${outcomeUnknown ? '无法确认远端结果时，不能承诺绝对零重复计费。' : ''}</div>
-      <footer class="modal-actions"><button class="text-button" type="button" data-action="close-modal">暂不重试</button><button class="primary-button" type="button" data-action="${isValidator ? 'confirm-validator-retry' : 'confirm-generation-retry'}">我已了解，确认重试</button></footer>
+      <div class="modal-note">${isValidator ? '重新检查会复用已保存的原候选，只重新调用 Validator。' : BROWSER_LOCAL ? '先返回创作区核对原要求与来源。本步骤不调用模型；只有再次提交并确认费用，才建立新任务。' : '重新生成会建立一个可追踪的新任务，不会覆盖当前正文或已保存候选。'}${outcomeUnknown ? '无法确认远端结果时，不能承诺绝对零重复计费。' : ''}</div>
+      <footer class="modal-actions"><button class="text-button" type="button" data-action="close-modal">暂不重试</button><button class="primary-button" type="button" data-action="${isValidator ? 'confirm-validator-retry' : 'confirm-generation-retry'}">${BROWSER_LOCAL && !isValidator ? '返回创作区核对后重新提交' : '我已了解，确认重试'}</button></footer>
     </section>`;
 }
 
@@ -2362,7 +2971,24 @@ function enterCurrentVersionAuthoring() {
 }
 
 async function retryUnknownGeneration() {
+  const epoch = accountViewEpoch;
   if (!state.candidateTask?.id || state.busy) return;
+  if (BROWSER_LOCAL) {
+    const task = state.candidateTask;
+    $('#modalLayer').hidden = true;
+    state.form.instruction = task.creative_brief?.user_instruction || state.form.instruction;
+    state.operation = isAuthoringOperation(task.operation) ? task.operation : state.operation;
+    state.operationSelectedAt = new Date().toISOString();
+    const scope = task.creative_brief?.target_scope;
+    const sourceMatches = (task.source_version_id || null) === (state.currentVersion?.id || null);
+    state.selection = sourceMatches && scope?.type === 'selection' && state.currentVersion?.content.slice(scope.start, scope.end) === scope.selected_text
+      ? { start: scope.start, end: scope.end, text: scope.selected_text, sourceVersionId: task.source_version_id } : null;
+    state.lastError = null;state.composerCollapsed = false;
+    state.operationNotice = sourceMatches ? '原要求与来源已保留。请核对后再次提交；本步骤没有调用模型。'
+      : '原要求已保留，但正式来源已变化；请在当前正文重新确认修改范围。尚未调用模型。';
+    persistDraft();renderView(state.editorBody.trim() || state.currentVersion ? 'editor' : 'empty');
+    toast('已返回创作区；尚未发起新任务');return;
+  }
   const expectedContract = state.candidateTask.contract || {
     operation: state.candidateTask.operation,
     source_version_id: state.candidateTask.source_version_id,
@@ -2405,16 +3031,19 @@ async function retryUnknownGeneration() {
     persistDraft();
     await runValidation(taskId, { stale: written.source_is_current === false });
   } catch (error) {
+    if (epoch !== accountViewEpoch) return;
     state.lastError = error;
     renderView(state.candidate ? 'candidate' : state.editorBody.trim() ? 'editor' : 'empty');
     toast(error.message);
   } finally {
+    if (epoch !== accountViewEpoch) return;
     state.busy = false;
     syncBusyControls();
   }
 }
 
 async function restoreHistoricalVersion(button) {
+  const epoch = accountViewEpoch;
   if (state.busy || !state.work?.id) return;
   const sourceVersionId = button?.dataset.sourceVersionId;
   const expectedCurrentVersionId = button?.dataset.expectedCurrentVersionId;
@@ -2431,12 +3060,14 @@ async function restoreHistoricalVersion(button) {
     });
     $('#modalLayer').hidden = true;
     await bootstrap(payload.work_id);
+    if (epoch !== accountViewEpoch) return;
     state.operation = isAuthoringOperation(operationBeforeRestore) ? operationBeforeRestore : null;
     state.operationSelectedAt = state.operation ? operationSelectedAtBeforeRestore || new Date().toISOString() : null;
     state.operationNotice = state.operation
       ? '历史版本已恢复为新版本；本次操作选择保持不变，修改范围已按新版本重新计算。'
       : '历史版本已恢复为新版本。开始下一次创作前，请重新选择操作。';
     await persistLocalAuthoringOperation();
+    if (epoch !== accountViewEpoch) return;
     recordRoutingEvent('operation_restored_after_history_restore', {
       client_operation: state.operation,
       source_version_id: state.currentVersion?.id || null,
@@ -2449,12 +3080,14 @@ async function restoreHistoricalVersion(button) {
     renderView('editor');
     toast('服务端已创建新的恢复版本，原历史版本保持不变');
   } catch (error) {
+    if (epoch !== accountViewEpoch) return;
     if (error.code === 'SOURCE_VERSION_CONFLICT') {
       $('#modalLayer').hidden = true;
       await bootstrap(state.work.id);
     }
     toast(error.message);
   } finally {
+    if (epoch !== accountViewEpoch) return;
     state.busy = false;
     syncBusyControls();
   }
@@ -2479,7 +3112,7 @@ async function exportCurrent() {
   const title = version.title || '未命名短剧';
   const filename = versionExportFilename(version);
   try {
-    if (state.localRuntime) {
+    if (state.localRuntime && !BROWSER_LOCAL) {
       const response = await fetch(`/api/local/export?work_id=${encodeURIComponent(workId)}&version_id=${encodeURIComponent(version.id)}`, {
         headers: LOCAL_TOKEN ? { 'x-dramago-local-token': LOCAL_TOKEN } : {}
       });
@@ -2558,20 +3191,58 @@ function reuseCandidateInstruction() {
   toast('指令已明确载入为新的未提交草稿；尚未调用模型');
 }
 
-function openWorkSwitcher({ recycle = false } = {}) {
+async function openWorkSwitcher({ recycle = false } = {}) {
+  if (BROWSER_LOCAL && recycle) {
+    state.recycleWorks = (await api('/api/local/recycle-bin')).works || [];
+  } else if (BROWSER_LOCAL) {
+    state.localWorks = (await api('/api/local/works')).works || [];
+  }
   const sourceWorks = state.localRuntime ? state.localWorks : recentWorks();
-  const works = (sourceWorks || []).filter((item) => !recycle && String(item.title || '').toLowerCase()
+  const works = (recycle ? state.recycleWorks : sourceWorks || []).filter((item) => String(item.title || '').toLowerCase()
     .includes(state.workSearch.toLowerCase()));
-  openOverlay(`<div class="sheet-header"><div><small>${recycle ? '独立入口' : '本地作品'}</small><h2>${recycle ? '回收站' : '我的作品'}</h2></div><button class="icon-button" type="button" data-action="close-overlay" aria-label="关闭">×</button></div>
-    ${recycle ? '<div class="sheet-empty"><strong>删除与恢复暂不支持</strong><p>当前版本不会删除作品，也没有可恢复的回收站记录。请通过历史版本查看或恢复正文。</p></div>' : `<label class="work-search"><span>搜索作品</span><input id="workSearchInput" value="${escapeAttribute(state.workSearch)}" placeholder="输入作品名"></label>
-      <div class="work-switch-actions"><button class="primary-button" type="button" data-action="new-work">新建空白作品</button>${state.work ? '<button class="secondary-button" type="button" data-action="rename-work">重命名当前作品</button>' : ''}</div>
-      <div class="work-switch-list">${works.length ? works.map((work) => `<button type="button" data-work-id="${escapeAttribute(work.id)}" class="work-switch-item ${work.id === state.work?.id ? 'active' : ''}"><strong>${escapeHtml(work.title)}</strong><small>${work.current_version_id ? (work.story_status === 'completed' ? '已完结' : '创作中') : '空白作品'} · ${new Date(work.updated_at).toLocaleString('zh-CN')}</small></button>`).join('') : '<p class="sheet-empty">没有匹配的作品。</p>'}</div>`}`);
+  const bin = BROWSER_LOCAL ? `<p class="overview-note">移入回收站的作品仍保留正文、草稿、候选、审核和版本历史。恢复后可继续创作。</p><div class="work-switch-actions"><button class="secondary-button" type="button" data-action="open-work-switcher">返回我的作品</button></div><div class="work-switch-list">${works.length ? works.map(work => `<article class="work-recycle-row"><div><strong>${escapeHtml(work.title)}</strong><small>移入时间 ${escapeHtml(new Date(work.deleted_at).toLocaleString('zh-CN'))}</small></div><button type="button" class="secondary-button" data-action="restore-work" data-recycle-work-id="${escapeAttribute(work.id)}" data-work-revision="${escapeAttribute(work.revision)}">恢复作品</button></article>`).join('') : '<div class="workflow-empty"><strong>回收站是空的</strong><p>移入回收站的作品会显示在这里。</p></div>'}</div>` : '<div class="workflow-empty"><strong>当前运行方式没有作品回收站</strong><p>已保存正文可以从版本历史查看和恢复。</p></div>';
+  openOverlay(`<div class="sheet-header"><div><small>${BROWSER_LOCAL ? '当前账号 · 此浏览器' : '本地作品'}</small><h2>${recycle ? '回收站' : '我的作品'}</h2></div><button class="icon-button" type="button" data-action="close-overlay" aria-label="关闭">×</button></div>
+    ${recycle ? bin : `<label class="work-search"><span>搜索作品</span><input id="workSearchInput" value="${escapeAttribute(state.workSearch)}" placeholder="输入作品名"></label>
+      <div class="work-switch-actions"><button class="primary-button" type="button" data-action="new-work">新建空白作品</button>${state.work ? '<button class="secondary-button" type="button" data-action="rename-work">重命名当前作品</button>' : ''}${BROWSER_LOCAL ? '<button class="secondary-button" type="button" data-action="open-recycle-bin">查看回收站</button>' : ''}</div>
+      <div class="work-switch-list">${works.length ? works.map((work) => `<div class="work-switch-row"><button type="button" data-work-id="${escapeAttribute(work.id)}" class="work-switch-item ${work.id === state.work?.id ? 'active' : ''}"><strong>${escapeHtml(work.title)}</strong><small>${work.current_version_id ? (work.story_status === 'completed' ? '已完结' : '创作中') : '空白作品'} · ${new Date(work.updated_at).toLocaleString('zh-CN')}</small></button>${BROWSER_LOCAL ? `<button type="button" class="text-button work-trash-button" data-action="request-trash-work" data-recycle-work-id="${escapeAttribute(work.id)}" aria-label="移入回收站：${escapeAttribute(work.title)}">移入回收站</button>` : ''}</div>`).join('') : '<div class="workflow-empty"><strong>没有找到作品</strong><p>换个关键词试试，也可以新建一部作品。</p></div>'}</div>`}`);
+}
+
+async function requestTrashWork(button) {
+  if (state.busy) return toast('请先停止或完成当前任务');
+  const id = button.dataset.recycleWorkId;
+  if (id === state.work?.id) {
+    captureEditorValues();clearTimeout(state.draftSaveTimer);
+    if (!await flushPersistentDraft()) return toast('当前草稿未保存，请先处理保存问题');
+  }
+  state.localWorks = (await api('/api/local/works')).works || [];
+  const work = state.localWorks.find(x => x.id === id);
+  if (!work) return toast('作品列表已变化，请刷新后重试');
+  const layer = $('#modalLayer');layer.hidden = false;
+  layer.innerHTML = `<section class="modal" role="dialog" aria-modal="true" aria-labelledby="recycleWorkTitle"><div class="modal-top"><h2 id="recycleWorkTitle">将「${escapeHtml(work.title)}」移入回收站？</h2><p>正文、未提交草稿、候选、审核与版本历史都会保留，你可以在回收站恢复整部作品。</p></div><footer class="modal-actions"><button class="text-button" type="button" data-action="close-modal">取消</button><button class="primary-button" type="button" data-action="confirm-trash-work" data-recycle-work-id="${escapeAttribute(id)}" data-work-revision="${escapeAttribute(work.revision)}">确认移入回收站</button></footer></section>`;
+}
+
+async function changeRecycledWork(button, action) {
+  if (state.busy || button.disabled) return;
+  button.disabled = true;
+  try {
+    const id = button.dataset.recycleWorkId;
+    await api(`/api/works/${encodeURIComponent(id)}/${action}`, { method: 'POST', body: JSON.stringify({ expected_revision: Number(button.dataset.workRevision) }) });
+    $('#modalLayer').hidden = true;
+    if (action === 'trash' && state.work?.id === id) {
+      clearTimeout(state.draftSaveTimer);state.work = null;resetForNewWork();
+    }
+    await refreshLocalRuntime();
+    await openWorkSwitcher({ recycle: action === 'restore' });
+    toast(action === 'restore' ? '作品与全部历史已恢复，可从「我的作品」打开' : '作品已移入回收站，可随时恢复');
+  } finally { button.disabled = false; }
 }
 
 async function importDocument(file) {
+  const epoch = accountViewEpoch;
   if (!state.localRuntime || !file) return;
   if (file.size > 2 * 1024 * 1024) throw new Error('导入文件不能超过 2 MB。');
   const raw = (await file.text()).replace(/^\uFEFF/u, '').replace(/\r\n/gu, '\n');
+  if (epoch !== accountViewEpoch) return;
   if (!raw.trim()) throw new Error('导入文件没有可保存的正文。');
   const heading = raw.match(/^#\s+(.+)\n+/u);
   const fallbackTitle = file.name.replace(/\.(md|markdown|txt)$/iu, '').trim() || '导入短剧';
@@ -2786,8 +3457,10 @@ function openNewWorkModal() {
   const layer = $('#modalLayer');
   layer.hidden = false;
   layer.innerHTML = `<section class="modal" role="dialog" aria-modal="true" aria-labelledby="newWorkTitle">
-    <div class="modal-top"><button class="modal-close" type="button" data-action="close-modal" aria-label="关闭弹窗">×</button><h2 id="newWorkTitle">新建空白作品</h2><p>先建立作品名称，不调用 AI，也不会创建虚假的正文版本、检查记录或故事记忆。</p></div>
-    <div class="modal-form"><label class="settings-field"><span>作品名称</span><input id="newWorkName" maxlength="160" placeholder="例如：一日倾覆"></label><p class="modal-error" role="alert" hidden></p></div>
+    <div class="modal-top"><button class="modal-close" type="button" data-action="close-modal" aria-label="关闭弹窗">×</button><h2 id="newWorkTitle">新建空白作品</h2><p>为这部短剧取个名字，下一步就可以写第一场戏。</p></div>
+    <div class="modal-form"><label class="settings-field"><span>作品名称</span><input id="newWorkName" maxlength="160" placeholder="例如：一日倾覆"></label>
+      ${BROWSER_LOCAL && state.work ? '<a class="case-picker-link" href="/#goodCases" target="_blank" rel="noopener">在新标签页看短剧案例 <span aria-hidden="true">↗</span></a>' : ''}
+      <p class="modal-error" role="alert" hidden></p></div>
     <footer class="modal-actions"><button class="text-button" type="button" data-action="close-modal">取消</button><button class="primary-button" type="button" data-action="confirm-new-work">创建空白作品</button></footer>
   </section>`;
   requestAnimationFrame(() => $('#newWorkName')?.focus());
@@ -2988,12 +3661,13 @@ async function recoverGenerationTask(task) {
 }
 
 async function bootstrap(explicitWorkId) {
+  const epoch = accountViewEpoch;
   stopTaskRecoveryPoll();
   state.view = 'loading';
   renderView('loading');
-  if (LOCAL_TOKEN && !state.localRuntime) await refreshLocalRuntime();
+  if (PERSISTENT_RUNTIME && !state.localRuntime) await refreshLocalRuntime();
   const fromUrl = new URL(location.href).searchParams.get('work_id');
-  const workId = explicitWorkId || fromUrl || localStorage.getItem(WORK_KEY) || null;
+  const workId = explicitWorkId || fromUrl || (!BROWSER_LOCAL ? localStorage.getItem(WORK_KEY) : null) || null;
   try {
     const payload = await api(`/api/bootstrap${workId ? `?work_id=${encodeURIComponent(workId)}` : ''}`);
     setProvider(payload.provider);
@@ -3020,11 +3694,13 @@ async function bootstrap(explicitWorkId) {
       let draft = loadDraft(payload.work.id);
       let keepDraft = Boolean(draft?.dirty && (draft.basedOnVersionId ?? null) === (state.currentVersion?.id ?? null));
       const localOperationState = await loadLocalAuthoringOperation(payload.work.id);
+      if (epoch !== accountViewEpoch) return;
       const draftOperation = draft?.operationStateVersion === OPERATION_STATE_VERSION && isAuthoringOperation(draft?.operation)
         ? draft.operation
         : null;
       const restoredOperation = localOperationState?.operation || draftOperation || (!state.currentVersion ? 'CREATE' : null);
       const sqliteDraft = await loadPersistentDraft(payload.work.id, restoredOperation || 'CREATE');
+      if (epoch !== accountViewEpoch) return;
       if (sqliteDraft) {
         const localRevision = Number(draft?.draftRevision || 0);
         const sqliteRevision = Number(sqliteDraft.draftRevision || 0);
@@ -3069,6 +3745,14 @@ async function bootstrap(explicitWorkId) {
         state.editorBody = draft?.body || '';
         state.dirty = Boolean(draft?.dirty);
       }
+      const restoredSelection = draft?.selection;
+      if (restoredSelection && ['EXPAND', 'REWRITE'].includes(restoredOperation)
+        && restoredSelection.sourceVersionId === state.currentVersion?.id
+        && Number.isInteger(restoredSelection.start) && Number.isInteger(restoredSelection.end)
+        && restoredSelection.start >= 0 && restoredSelection.end > restoredSelection.start
+        && state.currentVersion.content.slice(restoredSelection.start, restoredSelection.end) === restoredSelection.text) {
+        state.selection = restoredSelection;
+      }
       if (state.draftSaveState === 'saving') schedulePersistentDraft();
       const restoredCandidate = restoreCandidateFromBootstrap(payload.latest_task);
       const latestTerminal = payload.latest_task && ['stopped', 'failed', 'abandoned'].includes(payload.latest_task.status);
@@ -3080,7 +3764,11 @@ async function bootstrap(explicitWorkId) {
       }
       persistDraft();
       renderView(restoredCandidate ? 'candidate' : 'editor');
-      if (payload.latest_task && !['completed', 'stopped', 'failed', 'abandoned'].includes(payload.latest_task.status)) {
+      const versionToReopen=new URL(location.href).searchParams.get('production_version');
+      if(BROWSER_LOCAL && !restoredCandidate && !state.dirty && !explicitWorkId && versionToReopen && state.versions.some(v=>v.id===versionToReopen&&v.status==='adopted')){
+        await openProductionBoard(versionToReopen);
+      }
+      if (!BROWSER_LOCAL && payload.latest_task && !['completed', 'stopped', 'failed', 'abandoned'].includes(payload.latest_task.status)) {
         recoverGenerationTask(payload.latest_task);
       }
     } else {
@@ -3106,6 +3794,10 @@ async function bootstrap(explicitWorkId) {
       renderView(state.editorBody.trim() ? 'editor' : 'empty');
     }
   } catch (error) {
+    if (epoch !== accountViewEpoch) return;
+    if (BROWSER_LOCAL && error.code === 'WORK_IN_RECYCLE_BIN') {
+      state.work = null;resetForNewWork();toast('这部作品在回收站中，恢复后即可打开');return;
+    }
     setProvider({ configured: false, missing: ['服务端配置'] });
     state.lastError = error;
     const draft = loadDraft(workId);
@@ -3138,12 +3830,17 @@ function saveSettings() {
   toast('创作设置已保存到当前浏览器');
 }
 
+function isTextEntryControl(element) {
+  return element?.tagName === 'TEXTAREA' || (element?.tagName === 'INPUT'
+    && ['text', 'search', 'email', 'password', 'tel', 'url', 'number'].includes(element.type));
+}
+
 function updateVisualViewport() {
   const viewport = window.visualViewport;
   const keyboardInset = viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0;
   document.documentElement.style.setProperty('--keyboard-inset', `${keyboardInset}px`);
   if (keyboardInset > 120) document.body.classList.add('keyboard-open');
-  else if (!document.activeElement?.matches('textarea, input')) document.body.classList.remove('keyboard-open');
+  else if (!isTextEntryControl(document.activeElement)) document.body.classList.remove('keyboard-open');
 }
 
 document.addEventListener('click', async (event) => {
@@ -3204,11 +3901,10 @@ document.addEventListener('click', async (event) => {
       Number(evidenceButton.dataset.evidenceStart), Number(evidenceButton.dataset.evidenceEnd));
     return;
   }
-  const promptButton = event.target.closest('[data-prompt]');
-  if (promptButton) {
-    state.form.instruction = promptButton.dataset.prompt;
-    renderView('empty');
-    requestAnimationFrame(() => $('#ideaInput')?.focus());
+  const readerButton = event.target.closest('[data-read-case]');
+  if (readerButton) {
+    const story = storyCases.find(item => item.id === readerButton.dataset.readCase);
+    if (story) openCaseReader(story);
     return;
   }
 
@@ -3258,7 +3954,20 @@ document.addEventListener('click', async (event) => {
   const action = actionButton?.dataset.action;
   if (!action) return;
   event.preventDefault();
+  if (['show-editor','show-overview','new-work'].includes(action) && !discardProductionChanges()) return;
   const actions = {
+    'production-import': () => runProductionAction(actionButton, openProductionImport),
+    'kling-balance': () => runProductionAction(actionButton, showKlingBalance),
+    'production-create': () => runProductionAction(actionButton, createImportedProduction),
+    'production-open': () => runProductionAction(actionButton, openProductionBoard),
+    'production-save': () => runProductionAction(actionButton, () => saveProductionBoard('draft')),
+    'production-approve': () => runProductionAction(actionButton, () => saveProductionBoard('board')),
+    'production-sample': () => runProductionAction(actionButton, () => saveProductionBoard('sample')),
+    'production-export': () => runProductionAction(actionButton, exportProductionBoard),
+    'production-task': () => runProductionAction(actionButton, exportProductionTask),
+    'previous-case': () => changeFeaturedCase(-1),
+    'next-case': () => changeFeaturedCase(1),
+    'use-story-case': () => useStoryCase(storyCases.find(story => story.id === actionButton.dataset.caseSource)),
     'show-editor': () => renderView(state.editorBody.trim() || state.currentVersion ? 'editor' : 'empty'),
     'show-candidate': () => state.candidate ? renderView('candidate') : toast('当前没有候选版本'),
     'show-compare': openCompare,
@@ -3273,12 +3982,17 @@ document.addEventListener('click', async (event) => {
     'confirm-add-memory-relationship': () => addMemoryRelationship().catch((error) => toast(error.message)),
     'open-work-switcher': () => openWorkSwitcher(),
     'open-recycle-bin': () => openWorkSwitcher({ recycle: true }),
+    'request-trash-work': () => requestTrashWork(actionButton).catch(error => toast(error.message)),
+    'confirm-trash-work': () => changeRecycledWork(actionButton, 'trash').catch(error => toast(error.message)),
+    'restore-work': () => changeRecycledWork(actionButton, 'restore').catch(error => toast(error.message)),
     'open-checks': openChecks,
     'open-candidate-memory': openCandidateMemory,
     'open-history': openHistory,
     'open-settings': openSettings,
+    'login-private': () => window.DramaGoBrowser?.login?.().catch(error => toast(error.message)),
+    'open-feedback': () => window.DramaGoBrowser?.openFeedback?.().catch(error => toast(error.message)),
     'close-overlay': closeOverlay,
-    'close-modal': () => { $('#modalLayer').hidden = true; },
+    'close-modal': closeWorkbenchModal,
     'clear-selection': clearSelection,
     'generate': generate,
     'stop-generation': openStopGenerationModal,
@@ -3348,12 +4062,17 @@ document.addEventListener('click', async (event) => {
 });
 
 document.addEventListener('input', (event) => {
+  if (event.target.matches('[data-production-shot]') && productionView?.board) {
+    productionView.shots[Number(event.target.dataset.productionShot)] = event.target.value;
+    setProductionControls();
+  }
   if (event.target.closest('#modalLayer .modal-form')) {
     const error = $('#modalLayer .modal-error');
     if (error) error.hidden = true;
   }
   if (event.target.id === 'ideaInput' || event.target.id === 'composerInput') {
     state.form.instruction = event.target.value;
+    if (event.target.id === 'ideaInput') $('#ideaCount').textContent = ideaWordCount(event.target.value);
     state.operationDraftConsumed = false;
     state.lastError = null;
     persistDraft();
@@ -3373,6 +4092,34 @@ document.addEventListener('mousedown', (event) => {
 });
 
 document.addEventListener('change', (event) => {
+  if(event.target.id==='productionVersion'){
+    if(!discardProductionChanges()){event.target.value=productionView.version.id;return;}
+    const id=event.target.value;runProductionAction(event.target,()=>openProductionBoard(id));return;
+  }
+  if (event.target.id==='productionDocument' || event.target.id==='productionSample') {
+    const file=event.target.files?.[0];
+    if(file)runProductionAction(event.target,()=>event.target.id==='productionDocument'?readProductionFile(file):attachProductionSample(file));
+    return;
+  }
+  if (event.target.tagName === 'INPUT' && !isTextEntryControl(event.target)) updateVisualViewport();
+  if (event.target.id === 'useContentPlanner') {
+    state.useContentPlanner = event.target.checked;
+    const summary = $('#manuscriptSummary');
+    if (summary) summary.textContent = manuscriptSummary();
+    return;
+  }
+  if (event.target.id === 'manuscriptLength' || event.target.id === 'manuscriptPerson') {
+    if (event.target.value === 'custom') {
+      event.target.value = state.form.targetLength;
+      openSettings();
+      return;
+    }
+    const key = event.target.id === 'manuscriptLength' ? 'targetLength' : 'person';
+    state.form[key] = event.target.value;
+    $('#manuscriptSummary').textContent = manuscriptSummary();
+    persistDraft();
+    return;
+  }
   if (['compareBaseVersion', 'compareTargetVersion'].includes(event.target.id)) {
     const isBase = event.target.id === 'compareBaseVersion';
     const other = isBase ? state.compareTargetId : state.compareBaseId;
@@ -3445,7 +4192,91 @@ document.addEventListener('mouseup', (event) => {
 document.addEventListener('touchend', (event) => {
   if (event.target.id === 'bodyEditor') setTimeout(watchTextSelection, 0);
 });
+let workflowDialog = null;
+let workflowBackgroundState = null;
+let workflowTrigger = null;
+const workflowReturnTargets = new WeakMap();
+const workflowFocusable = 'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), a[href], summary, [tabindex]:not([tabindex="-1"])';
+
+document.addEventListener('click', event => {
+  const trigger = event.target.closest('button, a[href], summary');
+  if (trigger) workflowTrigger = trigger;
+}, true);
+
+function currentWorkflowDialog() {
+  return $('#modalLayer:not([hidden]) .modal') || $('#sideSheet:not([hidden])');
+}
+
+function workflowFocusTargets(dialog) {
+  return [...dialog.querySelectorAll(workflowFocusable)].filter(element =>
+    element.getClientRects().length && !element.closest('[hidden], [inert]'));
+}
+
+function syncWorkflowDialog() {
+  const next = currentWorkflowDialog();
+  if (next?.dataset.focusManaged === 'true' || next === workflowDialog) return;
+  const previous = workflowDialog;
+  const previousTarget = previous && workflowReturnTargets.get(previous);
+  workflowDialog = next;
+  if (next) {
+    if (!workflowReturnTargets.has(next)) {
+      const active = document.activeElement;
+      const target = active !== document.body && !next.contains(active) ? active : workflowTrigger;
+      workflowReturnTargets.set(next, target);
+    }
+    if (workflowBackgroundState === null) {
+      workflowBackgroundState = $('.app-shell').inert;
+      $('.app-shell').inert = true;
+    }
+    next.tabIndex = -1;
+    const heading = next.querySelector('h2');
+    if (heading) {
+      if (!heading.id) heading.id = next.id === 'sideSheet' ? 'workflowSheetTitle' : 'workflowModalTitle';
+      next.setAttribute('aria-labelledby', heading.id);
+    }
+    const target = previousTarget && next.contains(previousTarget)
+      ? previousTarget : workflowFocusTargets(next)[0] || next;
+    target.focus({ preventScroll: true });
+  } else {
+    document.body.classList.remove('keyboard-open');
+    if (workflowBackgroundState !== null) $('.app-shell').inert = workflowBackgroundState;
+    workflowBackgroundState = null;
+    if (previousTarget?.isConnected) previousTarget.focus({ preventScroll: true });
+  }
+  if (previous && (previous !== $('#sideSheet') || previous.hidden)) workflowReturnTargets.delete(previous);
+}
+
+for (const layer of [$('#modalLayer'), $('#sideSheet')]) {
+  new MutationObserver(syncWorkflowDialog).observe(layer, { attributes: true, attributeFilter: ['hidden'], childList: true, subtree: true });
+}
+document.addEventListener('focusin', event => {
+  const dialog = currentWorkflowDialog();
+  if (dialog && dialog.dataset.focusManaged !== 'true' && !dialog.contains(event.target)) {
+    (workflowFocusTargets(dialog)[0] || dialog).focus({ preventScroll: true });
+  }
+});
 document.addEventListener('keydown', (event) => {
+  if (event.defaultPrevented) return;
+  const dialog = currentWorkflowDialog();
+  if (dialog && dialog.dataset.focusManaged !== 'true') {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      if (!$('#modalLayer').hidden) $('#modalLayer').hidden = true;
+      else closeOverlay();
+      return;
+    }
+    if (event.key === 'Tab') {
+      const targets = workflowFocusTargets(dialog);
+      const first = targets[0] || dialog;
+      const last = targets.at(-1) || dialog;
+      if (!targets.length || !dialog.contains(document.activeElement) ||
+          (event.shiftKey && document.activeElement === first) || (!event.shiftKey && document.activeElement === last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    }
+    return;
+  }
   if (event.key === 'Escape') closeOverlay();
   if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') generate();
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
@@ -3454,11 +4285,11 @@ document.addEventListener('keydown', (event) => {
   }
 });
 document.addEventListener('focusin', (event) => {
-  if (window.innerWidth <= 720 && event.target.matches('textarea, input')) document.body.classList.add('keyboard-open');
+  if (window.innerWidth <= 720 && isTextEntryControl(event.target)) document.body.classList.add('keyboard-open');
 });
 document.addEventListener('focusout', () => {
   setTimeout(() => {
-    if (!document.activeElement?.matches('textarea, input') && (!window.visualViewport || window.innerHeight - window.visualViewport.height < 120)) {
+    if (!isTextEntryControl(document.activeElement) && (!window.visualViewport || window.innerHeight - window.visualViewport.height < 120)) {
       document.body.classList.remove('keyboard-open');
     }
   }, 80);
@@ -3468,5 +4299,66 @@ window.visualViewport?.addEventListener('resize', updateVisualViewport);
 window.visualViewport?.addEventListener('scroll', updateVisualViewport);
 window.addEventListener('beforeunload', persistDraft);
 updateVisualViewport();
+
+if (BROWSER_LOCAL) {
+  window.addEventListener('dramago:session-status-changed', event => {
+    state.accountDegraded = event.detail?.degraded === true;updateHeader();
+  });
+  window.addEventListener('dramago:models-changed', async () => {
+    const epoch = accountViewEpoch;
+    captureEditorValues();
+    await refreshLocalRuntime();
+    if (epoch !== accountViewEpoch) return;
+    renderView(state.view);
+  });
+  window.addEventListener('dramago:account-storage-changed', async event => {
+    const epoch = ++accountViewEpoch;
+    if (event.detail?.reason === 'logout') pendingLoginDraft = null;
+    const unboundDraft = event.detail?.authenticated ? pendingLoginDraft : null;
+    clearTimeout(state.draftSaveTimer);clearTimeout(state.toastTimer);stopTaskRecoveryPoll();
+    state.busy = false;state.work = null;state.savingVersion = false;saveCurrentPromise = null;
+    state.localWorks = [];state.recycleWorks = [];state.overview = null;state.localRuntime = null;
+    state.memoryDisclosureState = {};state.workSearch = '';state.draftId = null;state.draftRevision = 0;
+    state.modelSelection = null;
+    state.draftSaveState = 'idle';state.operationDraftConsumed = false;state.useContentPlanner = false;
+    state.accountLocked = !event.detail?.authenticated;
+    state.accountDegraded = false;
+    const toolbar = $('#selectionToolbar');
+    if (toolbar) { toolbar.hidden = true;toolbar.dataset.selectedText = ''; }
+    if ($('#selectionPreview')) $('#selectionPreview').textContent = '';
+    closeWorkbenchModal({ clear: true });
+    $('#toast').classList.remove('show');$('#sideSheet').innerHTML = '';
+    localStorage.removeItem(RECENT_WORKS_KEY);
+    localStorage.removeItem(ROUTING_DIAGNOSTIC_KEY);
+    localStorage.removeItem(MODEL_SELECTION_KEY);
+    resetForNewWork();
+    if (unboundDraft) {
+      Object.assign(state, { form: { ...emptyForm(), ...unboundDraft.form }, editorTitle: unboundDraft.title,
+        editorBody: unboundDraft.body, operation: 'CREATE', lastError: null });
+      pendingLoginDraft = null;renderView(state.editorBody.trim() ? 'editor' : 'empty');
+    }
+    await refreshLocalRuntime();
+    if (epoch !== accountViewEpoch) return;
+    // The old URL points into a different private namespace. Opening a work is
+    // always a fresh choice after an account switch.
+    forgetCurrentPointer();
+    if (unboundDraft) { renderView(state.editorBody.trim() ? 'editor' : 'empty');toast('已登录，灵感已保留。请在设置与备份中填写临时 Key，再确认提交。');return; }
+    await bootstrap();
+  });
+  window.DramaGoBrowser.prepareAuthRedirect = async () => {
+    captureEditorValues();
+    if (!state.work?.id) {
+      if (state.accountLocked) pendingLoginDraft = { form: { ...state.form }, title: state.editorTitle, body: state.editorBody };
+      const returnUrl = new URL(location.href);returnUrl.searchParams.delete('work_id');
+      return `${returnUrl.pathname}${returnUrl.search}`;
+    }
+    persistDraft();
+    const saved = await flushPersistentDraft();
+    if (!saved) throw Object.assign(new Error('草稿尚未安全保存，已取消登录跳转。'), { code: 'DRAFT_SAVE_REQUIRED' });
+    const returnUrl = new URL(location.href);
+    returnUrl.searchParams.set('work_id', state.work.id);
+    return `${returnUrl.pathname}${returnUrl.search}`;
+  };
+}
 
 bootstrap();

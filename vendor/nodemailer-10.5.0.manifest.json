@@ -1,0 +1,221 @@
+{
+  "package": "nodemailer",
+  "version": "10.5.0",
+  "source": "https://registry.npmjs.org/nodemailer/-/nodemailer-10.5.0.tgz",
+  "integrity": "sha512-L/w/HH5MqpzMDuZD7fQdt/+KqymuvrpaApaIjAH2XA3ILePwlcvXCVVvP75xVrXCEt2ggK2marrrHHFB5Qu0kA==",
+  "license": "MIT-0",
+  "files": [
+    {
+      "path": "LICENSE",
+      "bytes": 935,
+      "sha256": "4f814dcacd2da618d62829ea1f6238701cf421f18a6b36c91c5d8212245e2c78"
+    },
+    {
+      "path": "dist/esm/fetch/cookies.js",
+      "bytes": 9005,
+      "sha256": "d9353a927705f25e0ac700041f1dccf870df2accbda082a31f4e770dda0eab37"
+    },
+    {
+      "path": "dist/esm/smtp-connection/data-stream.js",
+      "bytes": 3405,
+      "sha256": "dd38616960acd6f1e1295b031953033bb3c19dbeaac77523b42c2c8f37ab6ec5"
+    },
+    {
+      "path": "dist/esm/errors.js",
+      "bytes": 4235,
+      "sha256": "61ad7b7b37a5d859567b0a4ff377eb8015ae5aa4bfce90a6a1c59574f4c1277b"
+    },
+    {
+      "path": "dist/esm/smtp-connection/http-proxy-client.js",
+      "bytes": 6879,
+      "sha256": "dfe14f088f29bcd6d2c86aa4b08e0bd2a603bae5c8a9d7ffed1e99afec9a1912"
+    },
+    {
+      "path": "dist/esm/addressparser/index.js",
+      "bytes": 59646,
+      "sha256": "3756ae3ec8a84a51182df90c4032762215a061d1cf8178373a10333a691b6e4f"
+    },
+    {
+      "path": "dist/esm/base64/index.js",
+      "bytes": 5353,
+      "sha256": "01e37e5a7c0688e501dcf04862bd4d150aed33748432d43eff5037b4c6b4a8b5"
+    },
+    {
+      "path": "dist/esm/dkim/index.js",
+      "bytes": 8267,
+      "sha256": "ab8957956cc99dd90f752929d0ed118d892c23e7c41a71e33bf26c25126b317c"
+    },
+    {
+      "path": "dist/esm/fetch/index.js",
+      "bytes": 15916,
+      "sha256": "3369592507c6c8cb294b79c915391ba3033eaf51fecf3fff238dcadd75332f5e"
+    },
+    {
+      "path": "dist/esm/json-transport/index.js",
+      "bytes": 2433,
+      "sha256": "ce10f2841fc1207302ca7bb9ce2b5de9454bd481a9670f96f8e10b921279e80d"
+    },
+    {
+      "path": "dist/esm/mail-composer/index.js",
+      "bytes": 26998,
+      "sha256": "29d2b22a43dc713a53f95889a79091af328203d29c35acc90c153a1eab3b4079"
+    },
+    {
+      "path": "dist/esm/mailer/index.js",
+      "bytes": 18817,
+      "sha256": "e1de6a259bf3d1e1978db1254aa9863ff9ea26dcbc146fc7ada2b2b565531329"
+    },
+    {
+      "path": "dist/esm/mime-funcs/index.js",
+      "bytes": 37547,
+      "sha256": "d05613464f8dfb91a544fa61a07a18ba5da3f5c989ae8e311909480ab72e5f79"
+    },
+    {
+      "path": "dist/esm/mime-node/index.js",
+      "bytes": 65417,
+      "sha256": "394532611f4cc5dd72d85d84da713c01185364f89d8038923d10d1f308d16b8b"
+    },
+    {
+      "path": "dist/esm/punycode/index.js",
+      "bytes": 15012,
+      "sha256": "b6ff42bda2f95617684c828c68dd17618af1a3b4ce541f442dadf919da907a97"
+    },
+    {
+      "path": "dist/esm/qp/index.js",
+      "bytes": 10383,
+      "sha256": "24d08a19a3e406c4195fb8e564f8af0666aee702b9a83a1bfdef7e5bf3d76032"
+    },
+    {
+      "path": "dist/esm/sendmail-transport/index.js",
+      "bytes": 8547,
+      "sha256": "70b94f13906f4532402eb4f7fef9aac77fada1bd38e69907da1c3248c6a06539"
+    },
+    {
+      "path": "dist/esm/ses-transport/index.js",
+      "bytes": 8624,
+      "sha256": "dc0bdd68965e9cf7494a3eff5992fc5f825e1d0b0842684f621108fd6a98f150"
+    },
+    {
+      "path": "dist/esm/shared/index.js",
+      "bytes": 29507,
+      "sha256": "523b6c27d906d4bbfa922fefd3ff6a5d68856cf9a3c66383a3a6158d9c14a1d2"
+    },
+    {
+      "path": "dist/esm/smtp-connection/index.js",
+      "bytes": 88922,
+      "sha256": "0cd480704a308f3caf79527494e9aec93754a6d7819ca689fddefcc26667aa4f"
+    },
+    {
+      "path": "dist/esm/smtp-pool/index.js",
+      "bytes": 23823,
+      "sha256": "646cd34663192dcbc1a9688e7945d9c94e01d93cb4831ce1a8f41eca9fd25772"
+    },
+    {
+      "path": "dist/esm/smtp-transport/index.js",
+      "bytes": 14614,
+      "sha256": "3acf444cbb341d2759b0a48b899d167cab4afef2a6d95bd26ed87ccdf20a1655"
+    },
+    {
+      "path": "dist/esm/stream-transport/index.js",
+      "bytes": 4065,
+      "sha256": "0b92091a08aa5eb4a6fccbb048c11aed97769e869b5b53fffa51e6cca7518927"
+    },
+    {
+      "path": "dist/esm/well-known/index.js",
+      "bytes": 1229,
+      "sha256": "f8650526ad95f67315e60daf3408c0de633667c46b0a3db11d363b87bd94c1d4"
+    },
+    {
+      "path": "dist/esm/xoauth2/index.js",
+      "bytes": 16925,
+      "sha256": "4d2e8df384118d6a2d0cedf23c9f8e839ac9800be83a39a7b0f1f83eec454f0d"
+    },
+    {
+      "path": "dist/esm/mime-node/last-newline.js",
+      "bytes": 671,
+      "sha256": "51def41ae98d82bc95dfb2a899f4d95200b295bbc461f5d78999a9656855dab5"
+    },
+    {
+      "path": "dist/esm/mime-node/le-unix.js",
+      "bytes": 849,
+      "sha256": "4a4e91b9f41993363c78a2fbd453fed6f3d6b9a44985674fbca80c01e4db31d2"
+    },
+    {
+      "path": "dist/esm/mime-node/le-windows.js",
+      "bytes": 1184,
+      "sha256": "114717979dc15b15f83534833c431b27868861e1b609d0d6694f8fdaee2d45c9"
+    },
+    {
+      "path": "dist/esm/mailer/mail-message.js",
+      "bytes": 15689,
+      "sha256": "2f66346ae5018cdc2e26bb70b113c6da7578ad8c6fec27afe9ac770d9280da7e"
+    },
+    {
+      "path": "dist/esm/dkim/message-parser.js",
+      "bytes": 6857,
+      "sha256": "f93f795e40129822e69d485977b831f3e08971c4dc8956b9dd8a47b3685b2915"
+    },
+    {
+      "path": "dist/esm/mime-funcs/mime-types.js",
+      "bytes": 89876,
+      "sha256": "44f91f610dccc452d10a0b19dcc0a34b9efd564a54ef36b62fa7fc9839c00cac"
+    },
+    {
+      "path": "dist/esm/nodemailer.js",
+      "bytes": 6820,
+      "sha256": "241069dda7771e83a076e3c57610883e3b887d19c7cf5f2c09312c452cc1384c"
+    },
+    {
+      "path": "dist/esm/shared/objects.js",
+      "bytes": 1717,
+      "sha256": "c9b2591c189c9b37c428eb10fd7176639279f8bb2d6835f86acf4436ba6de145"
+    },
+    {
+      "path": "dist/esm/package-info.js",
+      "bytes": 191,
+      "sha256": "d0e3703b0af42e0faac08e73e9c0dd1bbbbdc54635dd9c7c9d65573895ce9736"
+    },
+    {
+      "path": "dist/esm/smtp-pool/pool-resource.js",
+      "bytes": 12718,
+      "sha256": "85100e0a12b34235a8356cc75212ff32b3e13e85626ad4777fe8ec37fb60e7c5"
+    },
+    {
+      "path": "dist/esm/dkim/relaxed-body.js",
+      "bytes": 5241,
+      "sha256": "9c6329dd8ff0b4e6ab4bb473cc49971e4bfa9e52629d6238fbf8cbd2dc84e780"
+    },
+    {
+      "path": "dist/esm/smtp-connection/server-message-id.js",
+      "bytes": 2306,
+      "sha256": "774b87b21a1a168bea0e63969ad7e656e01f33fa9a380282c6c57d1122334adb"
+    },
+    {
+      "path": "dist/esm/well-known/services.js",
+      "bytes": 17513,
+      "sha256": "ff3db313edd2dc4483df364c1fa3d667829ef76fe96a54d599ebbdf305994636"
+    },
+    {
+      "path": "dist/esm/dkim/sign.js",
+      "bytes": 5036,
+      "sha256": "31da59d47824ba34d444b8a7778bc9ca687a69430391da98cf4877f6c483a5e1"
+    },
+    {
+      "path": "dist/esm/shared/url.js",
+      "bytes": 11181,
+      "sha256": "327b913e718728dfc5f6b99df7e52469351ca90f98391580378d6726cf3f2a3d"
+    },
+    {
+      "path": "dist/esm/package.json",
+      "bytes": 25,
+      "sha256": "c366c8924e786646a7e69185092cddccd3953667e8476f584ebbcc548b632690"
+    },
+    {
+      "path": "package.json",
+      "bytes": 6441,
+      "sha256": "f6553ce72fd53e7698b158f372f8e0ba75968f27ddaf9ffbb893ee60b30c8513"
+    }
+  ],
+  "bytes": 670819,
+  "runtime": "ESM distribution only; no package install scripts"
+}

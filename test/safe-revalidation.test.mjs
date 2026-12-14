@@ -628,7 +628,7 @@ test('legacy deterministic repair rejects source document hash drift and invalid
     'DETERMINISTIC_REBUILD_MERGE_MISMATCH');
 });
 
-test('legacy passed compatibility reconstruction refuses semantic conflicts, hash drift, and stale source', async (t) => {
+test('legacy passed compatibility reconstruction refuses incomplete conflict evidence, hash drift, and stale source', async (t) => {
   const quote = '父亲推门走了进来';
   const conflictFixture = await createLegacyPassedResidualFixture(t, { semantic: validation([
     finding('STORY_FACT_CONFLICT', ['父亲已经去世五年', quote], [
@@ -640,7 +640,11 @@ test('legacy passed compatibility reconstruction refuses semantic conflicts, has
     `/api/versions/${conflictFixture.candidate.id}/validations?work_id=${conflictFixture.candidate.work_id}`, { method: 'GET' });
   assert.equal(conflict.status, 200);
   assert.equal(conflict.payload.adoption_readiness.can_adopt, false);
-  assert.equal(conflict.payload.candidate.checks.some((item) => item.status === 'fail'), true);
+  const unresolvedConflict = conflict.payload.candidate.checks.find((item) => item.check === 'STORY_FACT_CONFLICT');
+  assert.equal(unresolvedConflict.status, 'unavailable');
+  assert.equal(unresolvedConflict.evidence_complete, false);
+  assert.deepEqual(unresolvedConflict.missing_evidence_scopes, ['generated_segment']);
+  assert.match(unresolvedConflict.message, /未标记为完整证据通过.*不可采用/u);
 
   const hashFixture = await createLegacyPassedResidualFixture(t);
   await hashFixture.db.prepare('UPDATE candidate_validation_runs SET candidate_content_hash = ? WHERE id = ?')

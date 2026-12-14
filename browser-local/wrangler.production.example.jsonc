@@ -1,0 +1,14 @@
+{
+  "name": "dramago-saas-preview",
+  "main": "proxy.mjs",
+  "compatibility_date": "2026-10-01",
+  "assets": {"directory": "../dist/browser-local", "binding": "ASSETS", "run_worker_first": true},
+  "vars": {"AUTH_MODE": "kinde", "AI_EXECUTION_MODE": "preview_mock", "PREVIEW_ACCESS_REQUIRED": "true"},
+  "d1_databases": [{
+    "binding": "EDGE_DB",
+    "database_name": "dramago-edge",
+    "database_id": "REPLACE_IN_A_LOCAL_COPY_ONLY",
+    "migrations_dir": "migrations"
+  }],
+  "observability": {"enabled": false}
+}

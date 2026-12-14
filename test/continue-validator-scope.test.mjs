@@ -149,6 +149,31 @@ test('CONTINUE 中真正的人物或时间事实冲突仍然阻断', () => {
     .find((item) => item.check === 'STORY_FACT_CONFLICT').status, 'fail');
 });
 
+test('跨 source/generated_segment 冲突缺少来源证据时不冒充完整证据且仍禁止采用', () => {
+  const fixture = continueFixture('第二天，已经去世五年的父亲推门走了进来。');
+  fixture.source.content += '\n\n父亲已经去世五年。';
+  fixture.candidate.content = `${fixture.source.content}\n\n${fixture.candidate.generated_segment}`;
+  const generatedQuote = '父亲推门走了进来';
+  const validation = validationResult([{
+    finding_type: 'STORY_FACT_CONFLICT', severity: 'blocking', confidence: 0.99,
+    source_priority: 'source_version_fact', fact_basis: 'confirmed_objective',
+    evidence: [generatedQuote], evidence_scope: 'cross_scope',
+    evidence_locations: [{ source: 'generated_segment', quote: generatedQuote, start: 0, end: generatedQuote.length }],
+    reason: '新增段落与来源版本中的不可逆人物事实直接冲突，但模型遗漏了来源证据位置。'
+  }]);
+  const context = { source: fixture.source, candidate: fixture.candidate };
+  assert.equal(semanticValidationBlocks(validation, fixture.brief, context), true);
+  const findings = semanticValidationFindings(validation, {}, fixture.brief, context);
+  const summary = findings.find((item) => item.check === 'SEMANTIC_VALIDATION');
+  const conflict = findings.find((item) => item.check === 'STORY_FACT_CONFLICT');
+  assert.equal(summary.status, 'unavailable');
+  assert.equal(conflict.status, 'unavailable');
+  assert.equal(conflict.severity, 'blocking');
+  assert.equal(conflict.evidence_complete, false);
+  assert.deepEqual(conflict.missing_evidence_scopes, ['source_content']);
+  assert.match(conflict.message, /未标记为完整证据通过.*不可采用/u);
+});
+
 test('CREATE、REWRITE、EXPAND 的既有 hard constraint 阻断规则不回退', () => {
   for (const operation of ['CREATE', 'REWRITE', 'EXPAND']) {
     const source = operation === 'CREATE' ? null : { id: `source_${operation}`, title: '合成来源', content: '原正文保持稳定。' };

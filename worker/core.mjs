@@ -28,6 +28,10 @@ const continueSegmentFindingTypeSet = new Set([
   'REQUIRED_OUTCOME_MISSING',
   'OPERATION_NOT_COMPLETED'
 ]);
+const sourceGeneratedConflictFindingTypeSet = new Set([
+  'STORY_FACT_CONFLICT',
+  'TIMELINE_CONFLICT'
+]);
 const validatorEvidenceSources = new Set([
   'generated_segment',
   'source_content',
@@ -940,6 +944,7 @@ export function buildSemanticValidatorMessages({ brief, source, candidate, sourc
     '在同一次审核中输出 language_quality.findings，不得新增第二次模型调用。优先识别明确语言错误：错别字、残缺病句、指代歧义、难以理解、句内逻辑异常；其次提示机械重复、搭配生硬、对话别扭、冗余与转场；节奏、情绪、信息密度、叙事冲击力只属于 literary_style_suggestion。',
     '语言质量 finding 永远用于作者人工复核，不得自动阻断采用，不得自动改写正文。正常修辞、人物口语、方言、刻意重复或上下文可解释表达不要机械报错；不确定时 needs_human_judgment=true 并降低 confidence。',
     '区分语言问题与事实问题：产权已确认但继承手续未完成属于故事事实或状态关系，不得报告为语言错误。',
+    '所有数组只返回实际存在且有证据的必要项，无项用 []；同一问题不得在 findings、blocking_conflicts 和 warnings 重复。reason、notes 和 explanation 各用一句简短话，不复述正文，不输出分析过程。',
     '只输出严格 JSON，不要输出 Markdown。'
   ].join('\n');
   const user = JSON.stringify({
@@ -1008,7 +1013,7 @@ export function buildSemanticValidatorMessages({ brief, source, candidate, sourc
       },
       candidate_story_memory: 'same shape as source_story_memory, evidence ranges refer to candidate.content'
     }
-  }, null, 2);
+  });
   return { system, user };
 }
 
@@ -1250,13 +1255,27 @@ function hasConfirmedStoryFactBasis(finding, context = {}) {
   return finding.memoryFactIds.some((item) => confirmedIds.has(item));
 }
 
-function findingKey(finding) {
-  return `${finding.findingType}\u0000${finding.reason}\u0000${finding.evidence.join('\u0001')}\u0000${(finding.evidenceLocations || []).map((item) => `${item.source}:${item.quote}`).join('\u0001')}`;
+function sourceGeneratedEvidenceAssessment(finding, brief = null, context = {}) {
+  const sourceText = String(context.source?.content || '');
+  const generatedText = String(context.candidate?.generated_segment ?? context.candidate?.generatedSegment ?? '');
+  const required = Boolean(sourceText && generatedText
+    && finding.severity === 'blocking'
+    && finding.sourcePriority === 'source_version_fact'
+    && sourceGeneratedConflictFindingTypeSet.has(finding.findingType));
+  if (!required) return { required: false, complete: true, missing: [] };
+  const locations = resolvedFindingEvidenceLocations(finding, { ...context, brief });
+  const hasSource = locations.some((item) => item.source === 'source_content');
+  const hasGenerated = locations.some((item) => item.source === 'generated_segment');
+  return {
+    required: true,
+    complete: hasSource && hasGenerated,
+    hasLocatedSide: hasSource || hasGenerated,
+    missing: [!hasSource ? 'source_content' : null, !hasGenerated ? 'generated_segment' : null].filter(Boolean)
+  };
 }
 
-export function qualifyingBlockingFindings(validation, brief = null, context = {}) {
-  return (validation.findings || []).filter((finding) => (
-    validatorBlockingFindingTypeSet.has(finding.findingType)
+function hasBaseBlockingContract(finding, brief = null) {
+  return validatorBlockingFindingTypeSet.has(finding.findingType)
     && finding.severity === 'blocking'
     && finding.confidence >= VALIDATOR_BLOCKING_CONFIDENCE_THRESHOLD
     && finding.evidence.length > 0
@@ -1265,32 +1284,57 @@ export function qualifyingBlockingFindings(validation, brief = null, context = {
     && (!['EXPLICIT_HARD_CONSTRAINT_VIOLATION', 'HARD_PRESERVE_VIOLATION'].includes(finding.findingType)
       || finding.sourcePriority === 'explicit_user_hard_constraint')
     && (!['REQUIRED_OUTCOME_MISSING', 'OPERATION_NOT_COMPLETED', 'EXPLICIT_HARD_CONSTRAINT_VIOLATION'].includes(finding.findingType)
-      || !findingReferencesSoftRequirement(finding, brief))
+      || !findingReferencesSoftRequirement(finding, brief));
+}
+
+function findingKey(finding) {
+  return `${finding.findingType}\u0000${finding.reason}\u0000${finding.evidence.join('\u0001')}\u0000${(finding.evidenceLocations || []).map((item) => `${item.source}:${item.quote}`).join('\u0001')}`;
+}
+
+export function qualifyingBlockingFindings(validation, brief = null, context = {}) {
+  return (validation.findings || []).filter((finding) => (
+    hasBaseBlockingContract(finding, brief)
     && hasRequiredFindingScopeEvidence(finding, brief, context)
     && hasConfirmedStoryFactBasis(finding, { ...context, brief })
+    && sourceGeneratedEvidenceAssessment(finding, brief, context).complete
   ));
 }
 
+function unresolvedSourceGeneratedBlockingFindings(validation, brief = null, context = {}) {
+  return (validation.findings || []).filter((finding) => {
+    if (!hasBaseBlockingContract(finding, brief)) return false;
+    const assessment = sourceGeneratedEvidenceAssessment(finding, brief, context);
+    return assessment.required && !assessment.complete && assessment.hasLocatedSide;
+  });
+}
+
 export function semanticValidationBlocks(validation, brief = null, context = {}) {
-  return qualifyingBlockingFindings(validation, brief, context).length > 0;
+  return qualifyingBlockingFindings(validation, brief, context).length > 0
+    || unresolvedSourceGeneratedBlockingFindings(validation, brief, context).length > 0;
 }
 
 export function semanticValidationFindings(validation, binding = {}, brief = null, context = {}) {
   const blockingFindings = qualifyingBlockingFindings(validation, brief, context);
   const blockingKeys = new Set(blockingFindings.map(findingKey));
-  const semanticBlocked = blockingFindings.length > 0;
+  const unresolvedFindings = unresolvedSourceGeneratedBlockingFindings(validation, brief, context);
+  const unresolvedKeys = new Set(unresolvedFindings.map(findingKey));
+  const semanticBlocked = blockingFindings.length > 0 || unresolvedFindings.length > 0;
   const hasBlockingType = (type) => blockingFindings.some((finding) => finding.findingType === type);
   const evidenceText = (finding) => finding.evidence.length ? `（证据：${finding.evidence.join('；')}）` : '';
   const findings = [{
     finding_type: 'semantic_validator', check: 'SEMANTIC_VALIDATION',
-    status: semanticBlocked ? 'warning' : 'pass',
-    message: semanticBlocked ? '独立语义校验发现满足证据契约的阻断项，详见具体 finding。' : '独立语义校验未发现明确阻断冲突。',
+    status: unresolvedFindings.length ? 'unavailable' : semanticBlocked ? 'warning' : 'pass',
+    message: unresolvedFindings.length
+      ? '独立语义校验发现来源与新增内容冲突，但双侧可定位证据不完整；未宣称完整证据通过，候选保持不可采用。'
+      : semanticBlocked ? '独立语义校验发现满足证据契约的阻断项，详见具体 finding。' : '独立语义校验未发现明确阻断冲突。',
     ...binding
   }];
   for (const issue of validation.findings || []) {
     const key = findingKey(issue);
     const qualifies = blockingKeys.has(key);
+    const unresolved = unresolvedKeys.has(key);
     const evidenceLocations = resolvedFindingEvidenceLocations(issue, { ...context, brief });
+    const crossScopeEvidence = sourceGeneratedEvidenceAssessment(issue, brief, context);
     const missingSegmentEvidence = issue.severity === 'blocking'
       && continueFindingRequiresSegmentEvidence(issue, brief)
       && !evidenceLocations.some((item) => item.source === 'generated_segment');
@@ -1298,17 +1342,21 @@ export function semanticValidationFindings(validation, binding = {}, brief = nul
       finding_type: 'semantic_validator',
       check: issue.findingType,
       semantic_finding_type: issue.findingType,
-      status: qualifies ? 'fail' : 'warning',
-      severity: qualifies ? 'blocking' : 'warning',
+      status: qualifies ? 'fail' : unresolved ? 'unavailable' : 'warning',
+      severity: qualifies || unresolved ? 'blocking' : 'warning',
       confidence: issue.confidence,
       evidence: issue.evidence,
       evidence_scope: evidenceLocations.length ? [...new Set(evidenceLocations.map((item) => item.source))] : [],
       evidence_locations: evidenceLocations,
+      evidence_complete: crossScopeEvidence.complete,
+      missing_evidence_scopes: crossScopeEvidence.missing,
       reason: issue.reason,
       source_priority: issue.sourcePriority,
       fact_basis: issue.factBasis,
       memory_fact_ids: issue.memoryFactIds,
-      message: `${issue.reason}${evidenceText(issue)}${missingSegmentEvidence
+      message: `${issue.reason}${evidenceText(issue)}${unresolved
+        ? `（冲突双侧证据不完整，缺少可定位的 ${crossScopeEvidence.missing.join('、')}；未标记为完整证据通过，候选保持不可采用。）`
+        : missingSegmentEvidence
         ? '（证据未定位到本次 generated_segment；旧正文不能作为本次新增违规证据，已降级为 warning。）'
         : issue.severity === 'blocking' && !qualifies ? '（未满足程序阻断证据契约，已降级为 warning。）' : ''}`,
       ...binding

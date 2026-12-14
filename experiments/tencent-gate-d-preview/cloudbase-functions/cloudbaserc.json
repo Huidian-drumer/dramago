@@ -1,0 +1,16 @@
+{
+  "$schema": "https://static.cloudbase.net/cli/cloudbaserc.schema.json",
+  "version": "2.0",
+  "envId": "dramago-v14-preview-d5bhad4950a4",
+  "region": "ap-shanghai",
+  "functionRoot": ".",
+  "functions": [
+    {
+      "name": "gate-d-preview-control",
+      "dir": "./gate-d-preview-control",
+      "runtime": "Nodejs20.19",
+      "memorySize": 128,
+      "timeout": 30
+    }
+  ]
+}

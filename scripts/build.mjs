@@ -1,5 +1,6 @@
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { storyImagePaths } from '../experiments/tencent-web-function/story-images.mjs';
 
 const root = process.cwd();
 const dist = path.join(root, 'dist');
@@ -21,7 +22,11 @@ const legacyPatched = legacyHtml
   .replace('<script src="app.js"></script>', '<script src="/experience/app.js"></script>')
   .replace('<body>', '<body><a href="/" style="position:fixed;z-index:100;top:12px;right:12px;padding:8px 12px;border-radius:999px;background:#f05b65;color:white;text-decoration:none;font:13px system-ui">实验体验 · 返回创作工作台</a>');
 
+const encodedImages = await Promise.all(storyImagePaths.map(async image => [
+  '/' + image, (await readFile(path.join(root, image))).toString('base64')
+]));
 const assetsSource = [
+  `export const storyImages = new Map(${JSON.stringify(encodedImages)});`,
   `export const workbenchHtml = ${JSON.stringify(html)};`,
   `export const workbenchCss = ${JSON.stringify(css)};`,
   `export const workbenchJs = ${JSON.stringify(clientJs)};`,

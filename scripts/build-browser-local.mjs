@@ -1,0 +1,17 @@
+import {readFile,writeFile,mkdir,copyFile,unlink} from 'node:fs/promises';
+import path from 'node:path';
+import {storyImagePaths} from '../experiments/tencent-web-function/story-images.mjs';
+const out=path.resolve('dist/browser-local');
+await mkdir(out,{recursive:true});
+for(const dir of ['browser-local','worker','web'])await mkdir(path.join(out,dir),{recursive:true});
+const html=(await readFile('web/index.html','utf8')).replace('src="/workbench.js"','src="/browser-local/entry.mjs"');
+await writeFile(path.join(out,'index.html'),html);
+await copyFile('web/styles.css',path.join(out,'workbench.css'));
+for(const image of storyImagePaths)await copyFile(image,path.join(out,image));
+await copyFile('web/app.js',path.join(out,'workbench.js'));
+for(const f of ['core.mjs','content-mechanisms.mjs','provider-registry.mjs'])await copyFile(`worker/${f}`,path.join(out,'worker',f));
+for(const f of ['store.mjs','domain.mjs','backup.mjs','service.mjs','pipeline.mjs','entry.mjs','production-pricing.mjs','production-ui.mjs','production-breakdown.mjs'])await copyFile(`browser-local/${f}`,path.join(out,'browser-local',f));
+const qaTarget=path.join(out,'browser-local','qa-browser.mjs');
+if(process.argv.includes('--qa'))await copyFile('browser-local/qa-browser.mjs',qaTarget);
+else await unlink(qaTarget).catch((error)=>{if(error?.code!=='ENOENT')throw error;});
+console.log('Browser assets prepared; no server configuration or credentials copied.');

@@ -1,0 +1,8 @@
+# Copy to browser-local/.dev.vars only for local real-Kinde verification.
+# Do not paste these values into source, chat, logs, IndexedDB or D1.
+KINDE_ISSUER=
+KINDE_CLIENT_ID=
+KINDE_CLIENT_SECRET=
+KINDE_AUDIENCE=
+# Generate 32 random bytes and encode as base64url (no padding).
+SESSION_ENCRYPTION_KEY=
